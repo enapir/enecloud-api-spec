@@ -1,8 +1,8 @@
 # ENECloud EMS VPP API 説明書
 
-**バージョン**: 1.4
+**バージョン**: 1.5
 **ステータス**: **正式版（Released）**
-**最終更新日**: 2026年9月10日
+**最終更新日**: 2026年11月23日
 **作成者**: 株式会社ナピル ソリューション事業部 EMS開発担当
 **ライセンス**: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) — 出典表示のもと、引用・再配布・本仕様に準拠した実装が可能です。
 **OpenAPI 定義**: <a href="../openapi/vpp-openapi-v1.yaml" download="vpp-openapi-v1.yaml"><code>vpp-openapi-v1.yaml</code></a>（ダウンロード）
@@ -11,7 +11,7 @@
 >
 > 本書は **VPP API v1**（パスプレフィックス `/v1/vpp/{vpp_id}/`）の仕様です。
 > 本 API は、複数の物理 EMS（1 VPP あたり最大 100 メンバー）を **1 つの VPP（仮想発電所）** として束ね、アグリゲーターが単一インターフェースで一括制御・計測できるようにします。
-> 物理 EMS API [v2](ems-openapi-v2.md) と一体で運用する前提です（**VPP v1.4 ↔ 物理 EMS v2.2**）。
+> 物理 EMS API [v2](ems-openapi-v2.md) と一体で運用する前提です（**VPP v1.5 ↔ 物理 EMS v2.3**）。
 >
 > アグリゲーターのデータ取得（監視・精算）は **VPP API のみで完結** します（v1.3 原則）。
 
@@ -81,9 +81,9 @@ graph TB
 > - **将来の拡張性**: 1 台 → 複数台への移行時、クライアント実装の変更不要（VPP にメンバー追加するのみ）
 > - **役割分離の明確化**: VPP = アグリゲーターの境界 / 物理 EMS = 個別リソースの境界
 >
-> 物理 EMS API（[`ems-openapi-v2.md`](ems-openapi-v2.md)）はリソース側（EMS 制御装置）から見たインターフェースで、**EMS 運用担当が直接保守・診断する場合**、および **`consumer` メンバーの DR ベースライン値（30 分粒度 CBL）を `/baseline` で登録・取得する場合**（[EMS §9.6](ems-openapi-v2.md#96-ベースライン管理-baseline)）にアグリゲーターが直接呼び出す。市場応動・運用指令は VPP API 経由を推奨。
+> 物理 EMS API（[`ems-openapi-v2.md`](ems-openapi-v2.md)）はリソース側（EMS 制御装置）から見たインターフェースで、**`consumer` メンバーと consumer component を含む `multi_component` メンバーの DR ベースライン値（30 分粒度、連系点の受電の基準値）を `/baseline` で登録・取得する場合**（[EMS §9.6](ems-openapi-v2.md#96-ベースライン管理-baseline)）、**`/specifications` で仕様情報を参照する場合**、および **VPP 配信済みのスケジュールを参照する場合**（`GET /control/active_power/schedules`）にアグリゲーターが直接呼び出す。EMS 運用担当による保守・診断でも直接呼び出す。市場応動・運用指令は VPP API 経由を推奨。
 >
-> **VPP 配下メンバーへの直接指令の制限**: VPP 配下メンバーの物理 EMS API へ直接 `/control/active_power` を POST すると、VPP 配信済みスケジュールが後勝ちルールで上書きされ、**VPP はこれを検知しない**（`uncovered_kw` にも反映されない）。VPP 配下メンバーへの直接呼び出しは `/baseline` 登録・`/specifications` 参照・保守診断に限定すること。整合性確認は VPP `/status/details` の `members[].active_power.dispatched_delta_kw` と指令値の照合で行う。
+> **VPP 配下メンバーへの直接指令の制限**: VPP 配下メンバーの物理 EMS API へ直接 `/control/active_power` を POST すると、VPP 配信済みスケジュールが後勝ちルールで上書きされ、**VPP はこれを検知しない**（`uncovered_kw` にも反映されない）。VPP 配下メンバーへの直接呼び出しは `/baseline` 登録・取得・`/specifications` 参照・スケジュール参照・保守診断に限定すること。整合性確認は VPP `/status/details` の `members[].active_power.dispatched_delta_kw` と指令値の照合、または当該メンバーの物理 EMS API `GET /control/active_power/schedules` で行う。
 
 **EMS が 1 台のみの場合の VPP 登録例**:
 
@@ -116,7 +116,7 @@ VPPは登録された全メンバーを常時分配対象とする。
 
 > 運転計画（30分刻みのin/out_of_service・baseline）は物理 EMS APIで1台ずつ管理する。VPP APIは運転計画エンドポイントを持たない。
 >
-> **60秒周期再按分の適用範囲**: 再按分の対象は**メンバーの `status`（in/out_of_service）変化のみ**。`allocation_weight`・`label` の変更およびメンバー削除は実行中の指令には反映されない（次回指令から、[§6 注意事項](#6-有効電力制御-controlactive_power) 参照）。実行中の再按分結果は `/status/details` の `members[].active_power.dispatched_delta_kw` で確認する（指令レスポンスの `uncovered_kw` は配信時点のスナップショットであり更新されない）。
+> **60秒周期再按分の適用範囲**: 再按分の対象は**メンバーの `status`（in/out_of_service）変化のみ**。`allocation_weight`・`label` の変更は実行中の指令には反映されない（次回指令から、[§6 注意事項](#6-有効電力制御-controlactive_power) 参照）。メンバー削除も実行中の指令には反映されないが、開始の 1 分以上前の VPP スケジュール（削除時に物理 EMS 上から削除したもの、POST 時点でスキップして物理 EMS に登録していないもの）での当該メンバーへの配分は、実行時に残りのメンバーへ再按分する（[§4.4](#44-delete-membersems_id削除)）。実行中の再按分結果は `/status/details` の `members[].active_power.dispatched_delta_kw` で確認する（指令レスポンスの `uncovered_kw` は POST 時点の試算値であり更新されない。実行時の値は [§7.1](#71-get-controlactive_powerschedules一覧取得) の一覧で確認する）。
 
 ### 1.4 用語・フィールド対応表（VPP API ⇔ 物理 EMS API）
 
@@ -134,7 +134,7 @@ VPPは登録された全メンバーを常時分配対象とする。
 | `ems_id` | ✓ 識別子 | – | ✓ メンバー識別子 | – |
 | `vpp_id` | – | ✓ 識別子 | – | – |
 | `current_kw` | 単機実測 | 集計 | 個別 | – |
-| `baseline_kw` | 単機基準 | 集計 | 個別 | リクエスト `member_baselines[].baseline_kw` で必須指定（[§6.1](#61-baseline_kw-について)）|
+| `baseline_kw` | 単機基準 | 集計 | 個別 | リクエスト `member_baselines[].baseline_kw` で必須指定（待機指令を除く。[§6.1](#61-baseline_kw-について)）|
 | `delta_kw` | 単機 Δ | リクエスト = 指令 / レスポンス = 集計 | 個別 | – |
 | `dispatched_delta_kw` | 単機配信値 | 集計 | 個別 | – |
 | `fcr_response_kw` | 単機応動量 | リクエスト = 指令 / レスポンス = 集計 | 個別 | – |
@@ -155,8 +155,8 @@ VPPは登録された全メンバーを常時分配対象とする。
 | `members[].label` | – | – | ✓ | メンバー登録時のラベル |
 | `members[].allocation_weight` | – | – | ✓ | 按分重み（[§4 メンバー管理 API](#4-メンバー管理-api) 由来）|
 | `members[].dispatch_status` | (EMS の `dispatch_status` の拡張。VPP 独自値 `skipped_weight_zero` / `skipped_baseline_missing` / `failed` を追加) | – | ✓（`/control/*` のみ）| 指令配信結果（`dispatched` / `skipped_*` / `failed` / `pending`）|
-| `members[].last_dispatch_status` | – | – | ✓（`/status` 系のみ）| 直近指令結果（`skipped_weight_zero` 等 VPP 独自値を含む）|
-| `member_baselines[]` | – | – | – | VPP `/control/active_power` **リクエスト必須**。全 `in_service` メンバーの `baseline_kw` を指定 |
+| `members[].last_dispatch_status` | – | – | ✓（`/status` 系のみ）| 実行期間中のスケジュールの指令結果（なければ `null`。`skipped_weight_zero` 等 VPP 独自値を含む）|
+| `member_baselines[]` | – | – | – | VPP `/control/active_power` **リクエスト必須**（待機指令を除く、§6）。全 `in_service` メンバーの `baseline_kw` を指定 |
 | `uncovered_kw` | – | – | – | VPP `/control/active_power` レスポンス、能力超過等で配分できなかった残量 |
 
 > **符号規則**: 両 API とも連系点基準（受電 = 正、送電 = 負）。物理 EMS API [§4.1](ems-openapi-v2.md#41-連系点基準の符号規則) と完全一致。
@@ -177,7 +177,7 @@ VPPは登録された全メンバーを常時分配対象とする。
 
 - `{vpp_id}`: VPP ID（16バイトUUID = 32文字hex（ハイフン無し）、物理 EMS IDと同形式）
 - VPP IDはEMS運用担当が払い出し
-- **VPP API のパスプレフィックスは `/v1/vpp/`**（物理 EMS API は `/v2/ems/`）。両 API は独立したバージョン体系を持つが、運用時は **VPP v1.4 ↔ 物理 EMS v2.2** の組み合わせで使用する前提
+- **VPP API のパスプレフィックスは `/v1/vpp/`**（物理 EMS API は `/v2/ems/`）。両 API は独立したバージョン体系を持つが、運用時は **VPP v1.5 ↔ 物理 EMS v2.3** の組み合わせで使用する前提
 - **例**: `/status` を呼び出す場合 → `{APIホスト}/v1/vpp/{vpp_id}/status`
 
 > ⚠️ **`/auth/refresh` のみ URL 体系が異なります**: `/v1/vpp/{vpp_id}/` プレフィックスを**使用せず**、かつ **`{APIホスト}` とは別の `{認証ホスト}`** で提供されます（`{認証ホスト}/auth/refresh`）。`{APIホスト}/v1/vpp/{vpp_id}/auth/refresh` ではありません。物理 EMS API [§2 Base URL](ems-openapi-v2.md#base-url) と共通の扱いで、`{認証ホスト}` は `{APIホスト}` と併せてご契約時に個別提供します。
@@ -290,7 +290,7 @@ sequenceDiagram
 | 4.4 | **メンバー管理** | `/members/{ems_id}` | DELETE | 物理 EMS削除 |
 | 5 | **リアルタイム状態（概要）** | `/status` | GET | 配下EMS集計状態の**概要**（一覧監視用、最小フィールド）|
 | 5 | **リアルタイム状態（詳細）** | `/status/details` | GET | 配下EMS集計状態の**詳細**（ドリルダウン用、全フィールド + 各メンバーの詳細）。`?include_components=true` で `multi_component` メンバーの component 個別状態も返却可 |
-| 6 | **有効電力制御** | `/control/active_power` | POST | 有効電力指令（即座指示・スケジュール登録、kW 系）。`member_baselines[]` を**全メンバー分必須指定**（VPP は baseline を保管しない）。無効電力指令は将来 `/control/reactive_power` で別途追加予定 |
+| 6 | **有効電力制御** | `/control/active_power` | POST | 有効電力指令（スケジュール登録、kW 系。即座指示は v1.5 で廃止）。`member_baselines[]` を**全 `in_service` メンバー分必須指定**（待機指令を除く。VPP は baseline を保管しない）。無効電力指令は将来 `/control/reactive_power` で別途追加予定 |
 | 7.1 | **スケジュール管理** | `/control/active_power/schedules` | GET | スケジュール一覧取得（kW 系、無効電力スケジュールは将来 `/control/reactive_power/schedules` で別途）|
 | 7.2 | **スケジュール管理** | `/control/active_power/schedules` | DELETE | スケジュール削除 |
 | 8.1 | **履歴** | `/measurements/active_power` | POST | VPP電力値（kW）履歴データ取得（メンバー別 + VPP集計）。**保管 60 日 / サンプリング間隔 `1` / `60` / `1800` / `3600` / `86400` 秒の 5 値（デフォルト 60）/ 取得期間 最大 31 日 / 最大時系列ポイント数 44,640 件 / 複合上限 ポイント数 × 取得対象メンバー数 ≤ 446,400**。`include_components: true` で `multi_component` メンバーの component 個別値も返却可 |
@@ -333,7 +333,7 @@ GET /v1/vpp/{vpp_id}/members
 | `allocation_weight` | number | 分配重み（デフォルト 100）。実分配比率 = weight_i / Σweight（in_service かつ weight>0 のメンバー合計）で計算 |
 | `registered_at` | string | 登録時刻（ISO 8601形式） |
 
-> **ベースラインは VPP に保管しない**: 各メンバーのベースライン値は指令時に `member_baselines[]` で必須指定する（[§6.1 baseline_kw について](#61-baseline_kw-について) 参照）。これにより VPP と物理 EMS の二重保管による不整合を排除し、`consumer` メンバーの 30 分粒度 CBL（物理 EMS `/baseline`）と整合させる。
+> **ベースラインは VPP に保管しない**: 各メンバーのベースライン値は指令時に `member_baselines[]` で必須指定する（待機指令を除く。[§6.1 baseline_kw について](#61-baseline_kw-について) 参照）。これにより VPP と物理 EMS の二重保管による不整合を排除し、`consumer` メンバー等の 30 分粒度のベースライン値（物理 EMS `/baseline`）と整合させる。
 
 ---
 
@@ -349,8 +349,8 @@ POST /v1/vpp/{vpp_id}/members
 
 ```json
 {
-  "ems_id": "a1b2c3d4e5f6789012345678901234ab",
-  "label": "蓄電所A",
+  "ems_id": "e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
+  "label": "蓄電所D",
   "resource_type": "battery",
   "allocation_weight": 100
 }
@@ -363,17 +363,17 @@ POST /v1/vpp/{vpp_id}/members
 | `resource_type` | string | 必須 | リソース種別（`battery` / `generator` / `consumer` / `multi_component`）。物理 EMS API（[ems-openapi-v2.md §3.1](ems-openapi-v2.md#31-統一リソースモデルcomponents-ベース)）の `components[]` 構成と整合: 単機サイトは `component_type` 値（battery / generator / consumer）、`components.length ≥ 2` のサイトは `multi_component`。登録時、VPP は当該 `ems_id` の物理 EMS `/specifications` と突合し、`components` 構成と不一致の場合は 400（`resource_type_mismatch`）|
 | `allocation_weight` | number | 任意 | 分配重み（0〜999999.9）。省略時は100。合計制約なし。**`0`を設定すると登録を維持したまま分配から除外**（一時停止用途）。実分配比率 = weight_i / Σweight（in_serviceかつweight>0） |
 
-> **ベースラインは VPP に保管しない**: 登録時にもパラメータ更新時にもベースライン値は指定できない。VPP `/control/active_power` 指令時に `member_baselines[]` で必須指定する（[§6.1 baseline_kw について](#61-baseline_kw-について) 参照）。
+> **ベースラインは VPP に保管しない**: 登録時にもパラメータ更新時にもベースライン値は指定できない。VPP `/control/active_power` 指令時に `member_baselines[]` で必須指定する（待機指令を除く。[§6.1 baseline_kw について](#61-baseline_kw-について) 参照）。
 
 > **`measurement_point` は登録時に指定不可**。物理 EMS API `/specifications` で **EMS運用担当が制度・運用ルールに基づき審査・管理する静的属性**であり、VPP 側は読み取り専用（物理 EMS API [`/specifications`](ems-openapi-v2.md#93-仕様情報-specifications) で参照）。計測点（`grid` = 受電点 / `device` = 機器点）の変更が必要な場合は、物理 EMS API `/specifications` 側で EMS運用担当に申請すること。詳細は [ems-openapi-v2.md §3.6](ems-openapi-v2.md#36-計測点受電点--機器点) 参照。
 
 **resource_type の値**:
 
-| 値 | 説明 | 上げ指令 | 下げ指令 | SOC | FCR |
+| 値 | 説明 | 下げ指令 | 上げ指令 | SOC | FCR |
 |----|------|---------|------------|-----|-----|
 | `battery` | 蓄電池 | 可（受電） | 可（送電） | あり | `fcr_capable: true` で参加可 |
-| `generator` | 発電所 | 火力/揚水/バイオマス可、PV/風力不可 | 可（発電） | なし（揚水のみ上池容量あり）| `thermal`/`pumped_storage`/`biomass` 等のディスパッチ可能電源で `fcr_capable: true` で参加可 |
-| `consumer` | 需要家（需要応答） | battery 併設時のみ可 | 可（消費削減） | なし | 高速応答 DR（`fcr_capable: true`）で参加可 |
+| `generator` | 発電所 | 発電抑制として可（計画発電量の範囲。揚水のポンプ運転は分配しない。FIT 区分は不可）| 可（発電。変動電源（`pv` / `wind`）と FIT 区分は不可） | なし（揚水のみ上池容量あり）| `thermal`/`pumped_storage`/`biomass` 等のディスパッチ可能電源で `fcr_capable: true` で参加可 |
+| `consumer` | 需要家（需要応答） | 不可（分配スキップ。battery を併設したサイトは `multi_component`）| 可（消費削減。`dr_capable: false` は不可） | なし | 高速応答 DR（`fcr_capable: true`）で参加可 |
 | `multi_component` | 複数 component サイト（同一連系点に 2 つ以上の component、`components.length ≥ 2`）| component 構成に依存 | component 構成に依存 | battery component あれば | `fcr_capable` component を含む場合参加可 |
 
 > 各メンバーの `fcr_capable` / `dr_capable` / `voltage_class` / `measurement_point` / `contract_kw` / `site_*_max_kw` / `generator_kind` / `marketable` 等の**静的仕様属性**は物理 EMS API（[`/specifications`](ems-openapi-v2.md#93-仕様情報-specifications)）で参照。VPP API は **メンバー登録情報**（`ems_id` / `resource_type` / `label` / `allocation_weight`）のみを保持し、運用時はクライアントが `ems_id` で物理 EMS API の静的属性とキャッシュ突合する設計。
@@ -393,7 +393,7 @@ POST /v1/vpp/{vpp_id}/members
 - 上限超過時は400エラー
 
 **複数 VPP への重複登録の禁止**:
-- 1 つの物理 EMS は同時に 1 つの VPP にのみ登録できる。他 VPP に登録済みの `ems_id` を指定した場合は 409 エラー（`ems_registered_to_other_vpp`）
+- 1 つの物理 EMS は同時に 1 つの VPP にのみ登録できる。他 VPP に登録済みの `ems_id` を指定した場合は 409 エラー（`ems_registered_to_other_vpp`）。他 VPP から削除したメンバーも、その VPP の物理 EMS 上に残したスケジュール（実行中・開始 1 分前以内）が完了するまでは同じ 409 となる（[§4.4](#44-delete-membersems_id削除)）。同じ VPP には、物理 EMS 上にスケジュールが残っている間も再登録できる（物理 EMS 上に残ったスケジュールは削除前の配分のまま完了まで実行し、再登録したメンバーは次の指令から分配対象）
 - 需給調整市場・容量市場におけるリソース二重カウント（kW の重複計上）を防止するためのシステム制約
 
 ### レスポンス例
@@ -409,8 +409,8 @@ POST /v1/vpp/{vpp_id}/members
 | **400** | `resource_type`が物理 EMSの`components`構成と不一致（`resource_type_mismatch`）|
 | **400** | 登録上限（100台）を超過 |
 | **400** | 指定した`ems_id`の物理 EMSが存在しない（`ems_not_found`）|
-| **409** | 指定した`ems_id`は既に登録済み |
-| **409** | 指定した`ems_id`は他のVPPに登録済み（`ems_registered_to_other_vpp`）|
+| **409** | 指定した`ems_id`は既に登録済み（`ems_already_registered`）|
+| **409** | 指定した`ems_id`は他のVPPに登録済み、または他の VPP から削除後、削除元の VPP が物理 EMS 上に残したスケジュール（実行中・開始 1 分前以内）が完了していない（`ems_registered_to_other_vpp`）|
 
 **409エラー例**:
 
@@ -420,7 +420,8 @@ POST /v1/vpp/{vpp_id}/members
   "error": {
     "code": 409,
     "message": "EMS already registered",
-    "details": "ems_id a1b2c3d4e5f6789012345678901234ab is already a member of this virtual EMS",
+    "details": "ems_id a1b2c3d4e5f6789012345678901234ab is already a member of this VPP",
+    "error_type": "ems_already_registered",
     "ems_id": "a1b2c3d4e5f6789012345678901234ab"
   },
   "timestamp": "2026-04-04T10:00:00Z"
@@ -444,7 +445,7 @@ POST /v1/vpp/{vpp_id}/members/{ems_id}
 ```json
 {
   "allocation_weight": 150,
-  "label": "蓄電所A（更新）"
+  "label": "蓄電所D（更新）"
 }
 ```
 
@@ -491,6 +492,13 @@ DELETE /v1/vpp/{vpp_id}/members/{ems_id}
 |--------|------|
 | **404** | 指定した`ems_id`はこのVPPに登録されていない |
 
+> **配信済みのスケジュールの扱い**: 削除したメンバーの物理 EMS に配信済みの VPP スケジュールは、次のように扱う。
+>
+> - **物理 EMS 上のスケジュール**: 開始の 1 分以上前のものは、削除時に物理 EMS 上からも削除する。実行中のものと開始 1 分前以内のもの（物理 EMS で DELETE できない）は、物理 EMS 上に残って完了まで実行される（§6）。削除後のこの実行分は VPP の `/status`・`/measurements` には含まれず、§7.1 の当該メンバーの `dispatch_status` は削除時点の値のまま更新しない。
+> - **待機指令**: 物理 EMS 上に残したスケジュールが完了するまでは、当該メンバーを待機指令の配信対象に含める。このメンバーへは、待機指令の、残したスケジュールのうち最も遅い終了時刻までの部分だけを配信する（`end_time` をその時刻に短縮して配信し、その時刻以降に始まる待機指令は配信せず `members[]` にも含めない）。待機指令では、このメンバーも `member_baselines[]` に含めてよく（`member_baselines_unknown_ems` にしない）、レスポンスの `members[]` にも含める（`allocation_weight`・`label` は削除時点の値）。削除後に POST した待機指令の当該メンバーの `dispatch_status` は、実行時刻以降 `dispatched` に更新する（停止中のメンバーへの待機指令と同じ。物理 EMS が拒否した場合は `failed`）。
+> - **ほかの VPP への登録**: 物理 EMS 上に残したスケジュールが完了するまでは、当該 `ems_id` をほかの VPP に登録できない（409 `ems_registered_to_other_vpp`。旧 VPP の待機指令がほかの VPP のスケジュールを上書きしないようにするため）。
+> - **再按分と §7.1 の一覧**: 開始の 1 分以上前のスケジュール（物理 EMS 上から削除したもの、POST 時点でスキップして物理 EMS に登録していないもの）での当該メンバーへの配分は、実行時の再評価で外し、停止中のメンバーと同じく残りのメンバーへ再按分する。§7.1 の一覧では、削除の時点で、開始の 1 分以上前のスケジュールの `members[]` から当該メンバーを除く（物理 EMS 上に残したスケジュールと完了済みのスケジュールには残る）。実行中・開始 1 分前以内のスケジュールで、POST 時点でスキップして物理 EMS に登録していなかったメンバーには、削除後は実行時の再評価でも配信しない（`members[]` には POST 時点の判定のまま残る）。
+
 ---
 
 ## 5. リアルタイム状態取得 `/status` `/status/details`
@@ -531,7 +539,7 @@ GET /v1/vpp/{vpp_id}/status/details
 | `include_components` | boolean | 任意 | `true`（`?include_components=true`）指定時、`multi_component` メンバーの `members[]` 要素に `components[]`（component 個別の現在状態）を含めて返却。各要素は物理 EMS API [§9.2.2](ems-openapi-v2.md#922-statusdetails-詳細) の `components[]` と同一定義（`component_id` / `component_type` / `status` + `active_power` / `capacity` / `resource_state` ブロックのサブセット）。デフォルト `false`（従来動作）。概要 `/status` では指定不可（無視される）|
 
 **用途例**:
-- VPP 全体の市場応動達成度分析（`active_power.delta_kw` ÷ `dispatched_delta_kw`）
+- VPP 全体の市場応動（FCR・待機指令を除く）の達成度分析（`active_power.delta_kw` ÷ `dispatched_delta_kw`）
 - 配下メンバー別の応動状況・乖離分析（按分結果と実測の対比）
 - 各メンバーの SOC・DR 履行量・出力制御理由・日射強度等の精密確認
 - TSO 指令受信状況（電圧維持・並列継続等、将来枠）
@@ -625,14 +633,14 @@ VPP 集計値（top-level）も配下メンバー（`members[]` 各要素）も�
 | `timestamp` | string | - | 概要 | top | API応答時刻（ISO 8601形式） |
 | `active_power.current_kw` | number | kW | 概要 | active_power | 全体現在電力（全resource_type・稼働中のみ合算、受電+/送電-）|
 | `active_power.fcr_active` | integer | - | 概要 | active_power | 配下に `fcr_capable: true` かつ有効化中の EMS が 1 台以上存在（OR 集約）|
-| `active_power.baseline_kw` | number | kW | 概要 | active_power | 全体ベースライン電力（稼働中メンバーの物理 EMS `/status` から引き当てた `baseline_kw` を合算した派生値、VPP 内には保管しない）。**用途**: 市場応札基準値合計の確認、FCR 応動レンジ `[baseline_kw ± fcr_response_kw]` の算出。**`consumer` メンバーの DR 履行精算には使用しない**（精算は物理 EMS 側で `consumer` 個別の `/baseline` 30 分粒度値を用いて行われる）|
+| `active_power.baseline_kw` | number | kW | 概要 | active_power | 全体ベースライン電力（稼働中メンバーの物理 EMS `/status` から引き当てた `baseline_kw` を合算した派生値、VPP 内には保管しない）。**用途**: 市場応札基準値合計の確認、FCR 応動レンジ `[baseline_kw ± fcr_response_kw]` の算出。**DR 履行精算には使用しない**（精算は物理 EMS 側で、各メンバーの `/baseline` の 30 分粒度値と連系点の受電量を用いて行われる）|
 | `active_power.delta_kw` | number | kW | 概要 | active_power | 全体実測差分 = `current_kw - baseline_kw`（稼働中合算）|
-| `active_power.dispatched_delta_kw` | number\|null | kW | 概要 | active_power | VPP全体の直近指令Δ電力合計（稼働中メンバーの `active_power.dispatched_delta_kw` 合算）。**集計ルール**: `null` メンバーは合算から除外、ただし**全稼働中メンバーが `null` の場合は本フィールドも `null`**。FCR 時・`duration_minutes` 終了後は `null`。指令達成度 = `delta_kw / dispatched_delta_kw` |
-| `active_power.fcr_response_kw` | number\|null | kW | 詳細 | active_power | VPP 全体の現在約定中 FCR 応動可能量（双方向幅、絶対値）。`active_sku: "fcr"` または `active_sku: "compound"` で FCR を含む場合に非null、配下 `fcr_capable: true` メンバーの応動可能量合計 |
+| `active_power.dispatched_delta_kw` | number\|null | kW | 概要 | active_power | VPP全体の実行中指令Δ電力合計（稼働中メンバーの `active_power.dispatched_delta_kw` 合算）。**集計ルール**: `null` メンバーは合算から除外、ただし**全稼働中メンバーが `null` の場合は本フィールドも `null`**。FCR のみ実行中・実行中のスケジュールがない時（指令の終了後）は `null`。待機指令の実行中は `0`（達成度は算出しない）。指令達成度 = `delta_kw / dispatched_delta_kw` |
+| `active_power.fcr_response_kw` | number\|null | kW | 詳細 | active_power | VPP 全体の現在約定中 FCR 応動可能量（双方向幅、絶対値）。稼働中メンバーの `fcr_response_kw` の合算（`null` は除外。全稼働中メンバーが `null` なら `null`。いずれかの稼働中メンバーで FCR を含む指令の実行中は `active_sku` によらず非null）|
 | `capacity.import_energy_available` | number | kWh | 概要 | capacity | 全体受電可能エネルギー（battery かつ稼働中のみ合算）|
 | `capacity.export_energy_available` | number | kWh | 概要 | capacity | 全体送電可能エネルギー（battery かつ稼働中のみ合算）|
-| `capacity.import_power_available` | number | kW | 概要 | capacity | 全体受電可能電力（稼働中のみ合算。generator / consumer は受電不可のため実質 battery のみ）|
-| `capacity.export_power_available` | number | kW | 概要 | capacity | 全体送電可能電力（稼働中のみ合算。全 resource_type 含む）|
+| `capacity.import_power_available` | number | kW | 概要 | capacity | 全体受電可能電力（稼働中のみ合算。generator 単機は 0（物理 EMS API は返却しないため VPP が 0 とする）、consumer は契約電力ベース（物理 EMS API と同じ））|
+| `capacity.export_power_available` | number | kW | 概要 | capacity | 全体送電可能電力（稼働中のみ合算。全 resource_type 含む。consumer 単機は 0（物理 EMS API は返却しないため VPP が 0 とする））|
 | `resource_state.dr_active` | integer | - | 概要 | resource_state | 配下に DR 削減モード実行中の consumer / `multi_component` メンバーが 1 台以上存在（OR 集約）|
 
 > **注**: 概要 `/status` ではブロック構造を取らず**フラット返却**（`current_kw` / `baseline_kw` / `delta_kw` / `dispatched_delta_kw` / `fcr_active` / `dr_active` / `import_*_available` / `export_*_available` / `has_warning` を top-level に直接返却）。詳細 `/status/details` のみ上記の階層構造で返却する（物理 EMS API §9.2.2 の方針と整合）。
@@ -648,7 +656,7 @@ flowchart TD
     Q2 -->|No 全台out_of_service| OUT9
 ```
 
-- `/control/active_power` 実行時に `dispatchable = 0`（全員 `out_of_service` または `allocation_weight=0`）の場合は 503 エラー。`status = 0` でも全員 weight=0 なら 503 になる点に注意
+- `/control/active_power` の POST 時に `dispatchable = 0`（全員 `out_of_service` または `allocation_weight=0`）の場合（FCR・FCR を含む `compound` では、`fcr_capable: true` かつ `in_service` かつ `allocation_weight>0` のメンバーが 0 の場合）は 503 エラー（待機指令を除く、§6）。判定は POST 時点のメンバーの状態で行う。`status = 0` でも全員 weight=0 なら 503 になる点に注意
 
 **members 配列要素**:
 
@@ -661,21 +669,21 @@ flowchart TD
 | `allocation_weight` | number | - | 全 | 詳細 | top | 分配重み（VPPメンバー登録時の値）。実分配比率 = weight_i / Σweight（in_service かつ weight>0）|
 | `status` | integer | - | 全 | 概要 | top | 状態（0: in service, 9: out of service）|
 | `has_warning` | integer | - | 全 | 概要 | top | 警告フラグ（0: なし、1: あり）。物理 EMS API `/status` の `has_warning` のパススルー値 |
-| `active_sku` | string\|null | - | 全 | 詳細 | top | 当該メンバーが現在応動中の SKU（非応動時 `null`、**複合応動中は `"compound"`**）|
-| `last_dispatch_status` | string\|null | - | 全 | 詳細 | top | 直近の指令結果（`dispatched` / `skipped_out_of_service` / `skipped_incompatible` / `skipped_weight_zero` / `skipped_baseline_missing` / `failed` / `pending` / `null`）|
+| `active_sku` | string\|null | - | 全 | 詳細 | top | 当該メンバーが現在応動中の SKU（非応動時・`status: 9` の間は `null`、**複合応動中は `"compound"`**。並行時は代表のスケジュールの SKU、物理 EMS API [§7.2](ems-openapi-v2.md#72-sku-フィールドの命名規則)）|
+| `last_dispatch_status` | string\|null | - | 全 | 詳細 | top | 当該メンバーの、実行期間中の VPP スケジュールの `members[].dispatch_status`（[§7.1](#71-get-controlactive_powerschedules一覧取得)。`dispatched` / `skipped_out_of_service` / `skipped_incompatible` / `skipped_weight_zero` / `skipped_baseline_missing` / `failed`）。VPP の判定結果のため、物理 EMS API の `last_dispatch_status` と異なる場合がある（例: 停止中のメンバーへの待機指令は `dispatched`）。実行期間中のスケジュールがなければ `null`。並行時の代表のスケジュールの選び方と `created_at` の扱いは物理 EMS API [§7.2](ems-openapi-v2.md#72-sku-フィールドの命名規則) と同じ |
 | `measure_timestamp` | string | - | 全 | 概要 | top | 計測時刻（ISO 8601 形式）|
 | `active_power.current_kw` | number | kW | 全 | 概要 | active_power | 現在有効電力（正: 受電, 負: 送電）|
 | `active_power.fcr_active` | integer | - | 全 | 概要 | active_power | FCR 自立運転モード有効化フラグ（0/1）|
 | `active_power.output_control_limit` | integer\|null | % | battery / generator / `multi_component` | 概要 | active_power | 出力制御上限（0〜100）。consumer は `null` |
-| `active_power.baseline_kw` | number | kW | 全 | 詳細 | active_power | ベースライン電力（物理 EMS の `/status` から引き当てた値: `consumer` は `/baseline` 登録値、その他は直近 schedule の `baseline_kw`）|
-| `active_power.delta_kw` | number\|null | kW | 全 | 詳細 | active_power | 実測差分 = `current_kw - baseline_kw`、`current_kw: null` 時は `null` |
-| `active_power.dispatched_delta_kw` | number\|null | kW | 全 | 詳細 | active_power | 直近 `/control/active_power` から配信された指令Δ電力。指令未配信時・`duration_minutes` 終了後・FCR 時は `null`。達成度 = `delta_kw / dispatched_delta_kw` |
-| `active_power.fcr_response_kw` | number\|null | kW | 全 | 詳細 | active_power | 当該メンバーへ配分された FCR 応動可能量。`active_sku: "fcr"` または `active_sku: "compound"` で FCR を含む場合に非null |
+| `active_power.baseline_kw` | number | kW | 全 | 概要 | active_power | ベースライン電力（物理 EMS の `/status` から引き当てた値: `consumer` 単機メンバーと、`negawatt-spot` の指令の実行中の `multi_component` メンバーは `/baseline` 登録値（未登録のスロットは 0）、その他は実行中の schedule の `baseline_kw`（未指定、または実行中の schedule がなければ 0。並行時は代表のスケジュール（物理 EMS API [§7.2](ems-openapi-v2.md#72-sku-フィールドの命名規則)）の値））|
+| `active_power.delta_kw` | number\|null | kW | 全 | 概要 | active_power | 実測差分 = `current_kw - baseline_kw`、`current_kw: null` 時は `null` |
+| `active_power.dispatched_delta_kw` | number\|null | kW | 全 | 概要 | active_power | 現在実行中のスケジュールから配信された指令Δ電力。実行中のスケジュールがない時（指令未配信時、指令の終了後）・FCR のみ実行中は `null`。異なる市場応札 SKU の指令が並行する場合は合計、待機指令の実行中は `0`（達成度は算出しない）、`status: 9`（out of service）の間は、待機指令の実行中でも `null`（物理 EMS API [§4.2](ems-openapi-v2.md#42-電力フィールドの関係式) と同じ）。達成度 = `delta_kw / dispatched_delta_kw` |
+| `active_power.fcr_response_kw` | number\|null | kW | 全 | 詳細 | active_power | 当該メンバーへ配分された FCR 応動可能量。FCR を含む指令の実行中に非null（並行時は合計。`status: 9` の間は `null`。物理 EMS API [§9.2.2](ems-openapi-v2.md#922-statusdetails-詳細)） |
 | `active_power.output_control_reason` | string\|null | - | generator / `multi_component`（generator component を含む）| 詳細 | active_power | 出力制御の理由（`fit_curtailment` / `non_firm_congestion` / `manual` / `other` / `null`）|
 | `capacity.import_energy_available` | number\|null | kWh | battery / `multi_component` | 概要 | capacity | 受電可能エネルギー（battery のみ非 null、`multi_component` は battery component を含む場合）|
 | `capacity.export_energy_available` | number\|null | kWh | battery / `multi_component` | 概要 | capacity | 送電可能エネルギー（同上）|
-| `capacity.import_power_available` | number | kW | 全 | 概要 | capacity | 受電可能電力（generator / consumer は常に 0）|
-| `capacity.export_power_available` | number | kW | 全 | 概要 | capacity | 送電可能電力（consumer は常に 0）|
+| `capacity.import_power_available` | number | kW | 全 | 概要 | capacity | 受電可能電力（generator 単機は常に 0（物理 EMS API は返却しないため VPP が 0 とする）、consumer は契約電力ベース（物理 EMS API と同じ））|
+| `capacity.export_power_available` | number | kW | 全 | 概要 | capacity | 送電可能電力（consumer 単機は常に 0（物理 EMS API は返却しないため VPP が 0 とする））|
 | `resource_state.soc` | number\|null | % | battery のみ | 詳細 | resource_state | 現在 SOC。その他は `null` |
 | `resource_state.dr_active` | integer\|null | - | consumer / `multi_component`（consumer component を含む）| 概要 | resource_state | DR 削減モード実行状態（0/1）。他種別は `null` |
 | `resource_state.dr_target_reduction_kw` | number\|null | kW | consumer / `multi_component`（consumer component を含む）| 詳細 | resource_state | DR 指令削減量。非応動時 `null`、他種別は `null` |
@@ -697,14 +705,14 @@ flowchart TD
 POST /v1/vpp/{vpp_id}/control/active_power
 ```
 
-**概要**: VPP全体への**有効電力指令**（kW 系）。`in_service` かつ `allocation_weight>0` のメンバーへ`allocation_weight`に従って自動按分する。無効電力指令は将来 `/control/reactive_power` で別エンドポイント提供予定。  
-既存の`/v1/ems/{id}/control/active_power`をベースに、パラメータ名を`delta_kw`に変更し`member_baselines`を追加した形式。
+**概要**: VPP全体への**有効電力指令**（kW 系）。`in_service` かつ `allocation_weight>0` のメンバーへ`allocation_weight`に従って自動按分する（待機指令は全登録メンバーへ配信、[待機指令の配信](#待機指令の配信)）。無効電力指令は将来 `/control/reactive_power` で別エンドポイント提供予定。  
+物理 EMS API v2 の `/control/active_power`（[§9.4](ems-openapi-v2.md#94-有効電力制御-controlactive_power)）と同じ指令項目（`delta_kw` / `fcr_response_kw` / `sku` 等）に `member_baselines` を追加した形式。
 
 ### 6.1 baseline_kw について
 
 #### 設計方針: VPP に baseline を保管しない
 
-VPP API は配下メンバーの **ベースライン値を一切保管しない**。指令時にアグリゲーターが `member_baselines[]` で全メンバー分を必須指定し、VPP は受け取った値をそのまま各物理 EMS API の `/control/active_power` リクエストの `baseline_kw` として渡す。
+VPP API は配下メンバーの **ベースライン値を一切保管しない**。指令時にアグリゲーターが `member_baselines[]` で全 `in_service` メンバー分を必須指定し（待機指令を除く、§6）、VPP は受け取った値をそのまま各物理 EMS API の `/control/active_power` リクエストの `baseline_kw` として渡す。
 
 **この設計を選んだ理由**:
 
@@ -720,24 +728,24 @@ VPP 指令前に、アグリゲーターは各メンバーの `baseline_kw` を�
 
 | メンバー種別 | 取得経路 | 値の性質 |
 |---|---|---|
-| `consumer` | 物理 EMS API `GET /baseline?start_time=...&end_time=...`（[ems-openapi-v2.md §9.6](ems-openapi-v2.md#96-ベースライン管理-baseline)）| 30 分粒度の CBL。指令期間内の該当スロットの値を使用 |
+| `consumer` | 物理 EMS API `GET /baseline?start_time=...&end_time=...`（[ems-openapi-v2.md §9.6](ems-openapi-v2.md#96-ベースライン管理-baseline)）| 30 分粒度の CBL。開始時刻を含む 30 分スロットの値を指定する（物理 EMS は各スロットの登録値を使う）|
 | `battery` | アグリゲーターが運用計画から決定 | 計画運転値（待機: 0、充電方向: 正、放電方向: 負）|
 | `generator` | アグリゲーターが計画発電量から決定 | 計画発電量を**負値**で表現（例: 1500 kW 発電なら -1500）|
-| `multi_component` | アグリゲーターがサイト合計を決定 | サイト連系点での合算値 |
+| `multi_component` | アグリゲーターがサイト合計を決定（`negawatt-spot` の指令では物理 EMS API `GET /baseline` の、開始時刻を含むスロットの値）| サイト連系点での合算値（`negawatt-spot` では連系点の受電の基準値。物理 EMS は各スロットの登録値を使う）|
 
 #### 指令フロー
 
 ```mermaid
 flowchart LR
     AGG[アグリゲーター]
-    EMS_B["物理 EMS<br/>(consumer)<br/>GET /baseline"]
+    EMS_B["物理 EMS<br/>(consumer / DR を行う multi_component)<br/>GET /baseline"]
     PLAN["運用計画<br/>(アグリゲーター側)"]
-    VPP["VPP API<br/>POST /control/active_power<br/>member_baselines 必須"]
+    VPP["VPP API<br/>POST /control/active_power<br/>member_baselines 必須<br/>（待機指令を除く）"]
     EMS_A["物理 EMS<br/>(各メンバー)"]
 
     EMS_B -.->|30分CBL| AGG
     PLAN -.->|発電/運転計画| AGG
-    AGG -->|member_baselines<br/>で全員分指定| VPP
+    AGG -->|member_baselines<br/>で全 in_service 分指定| VPP
     VPP -->|baseline_kw + delta_kw<br/>按分配信| EMS_A
 ```
 
@@ -752,10 +760,11 @@ dispatched_kw = baseline_kw + ΔkW
 #### 集計値の扱い
 
 VPP `/status` / `/status/details` の `baseline_kw` や `members[].baseline_kw` は、**VPP 内に保管された値ではなく、リクエスト時に各メンバーの物理 EMS `/status` から取得して合算する派生値**。物理 EMS 側のベースラインは:
-- `consumer`: `/baseline` 登録値（30 分スロット該当値）
-- `battery` / `generator` / `multi_component`: 直近の `/control/active_power` schedule の `baseline_kw` 入力値
+- `consumer`（単機）: `/baseline` 登録値（30 分スロット該当値。未登録のスロットは 0）
+- `multi_component` で `negawatt-spot` の指令の実行中: `/baseline` 登録値（連系点の受電の基準値。未登録のスロットは 0）
+- 上記以外: 実行中の `/control/active_power` schedule の `baseline_kw` 入力値（未指定、または実行中の schedule がない場合は 0。並行時は代表のスケジュール（物理 EMS API [§7.2](ems-openapi-v2.md#72-sku-フィールドの命名規則)）の値）
 
-`/serviceplan.baseline_kw`（物理 EMS API）は VPP 配下でも参照可能（運転計画の確認用）。
+`/serviceplan.baseline_kw`（物理 EMS API）は、保守診断の一環として直接参照できる（運転計画の確認用）。
 
 #### 例: ベースライン活用（蓄電所A・需要家B）
 
@@ -784,42 +793,24 @@ member_baselines = [{ ems_id: "X", baseline_kw: -1500.0 }]
   → 発電所X dispatched_kw = -800、baseline_kw = -1500、delta_kw = +700（発電を 1500→800 kW へ抑制）
 ```
 
-### 即座指示パラメータ
-
-`member_baselines[]` は **全 `in_service` メンバー分を必須指定**（VPP は baseline を保管しない）。
-
-```json
-{
-  "type": "immediate",
-  "delta_kw": -49.0,
-  "duration_minutes": 30,
-  "sku": "frr",
-  "member_baselines": [
-    { "ems_id": "a1b2c3d4e5f6789012345678901234ab", "baseline_kw": 0.0 },
-    { "ems_id": "b2c3d4e5f6789012345678901234abcd", "baseline_kw": 30.0 },
-    { "ems_id": "c3d4e5f6789012345678901234abcdef", "baseline_kw": 0.0 }
-  ]
-}
-```
-
 ### FCR スケジュール設定パラメータ（`fcr_response_kw` 使用）
 
 ```json
 {
   "type": "schedule",
-  "fcr_response_kw": 3000.0,
+  "fcr_response_kw": 60.0,
   "start_time": "2026-04-04T14:00:00Z",
   "end_time": "2026-04-04T20:00:00Z",
   "sku": "fcr",
   "member_baselines": [
     { "ems_id": "a1b2c3d4e5f6789012345678901234ab", "baseline_kw": 0.0 },
-    { "ems_id": "b2c3d4e5f6789012345678901234abcd", "baseline_kw": 30.0 },
+    { "ems_id": "b2c3d4e5f6789012345678901234abcd", "baseline_kw": 25.0 },
     { "ems_id": "c3d4e5f6789012345678901234abcdef", "baseline_kw": 0.0 }
   ]
 }
 ```
 
-> FCR の場合、`fcr_response_kw` は **VPP全体の応動可能量（双方向幅、絶対値・正値）**。応動レンジ = `[baseline_kw - 3000, baseline_kw + 3000]` の範囲で配下メンバーが自動応動。`delta_kw` は指定不可（400 エラー）。VPP 配下の `fcr_capable: true` メンバーへ `allocation_weight` に従って按分される。
+> FCR の場合、`fcr_response_kw` は **VPP全体の応動可能量（双方向幅、絶対値。0 以上で、0.0 は取り消し用）**。応動レンジ = `[baseline_kw - 60, baseline_kw + 60]` の範囲で配下メンバーが自動応動。`delta_kw` は指定不可（400 エラー）。VPP 配下の `fcr_capable: true` メンバーへ `allocation_weight` に従って按分される。
 
 ### スケジュール設定パラメータ
 
@@ -838,25 +829,24 @@ member_baselines = [{ ems_id: "X", baseline_kw: -1500.0 }]
 }
 ```
 
-> **`consumer` メンバーを含む場合**: 指令前に物理 EMS API `GET /baseline` で該当時間帯の 30 分粒度 CBL を取得し、`member_baselines[]` に反映する。スケジュール期間が複数 30 分スロットを跨ぐ場合、`baseline_kw` は当該期間の代表値（例: 平均値）または期間最初のスロット値を指定する。
+> **`consumer` メンバーを含む場合**: 指令前に物理 EMS API `GET /baseline` で該当時間帯の 30 分粒度 CBL を取得し、`member_baselines[]` に反映する。consumer 単機メンバーの `member_baselines[].baseline_kw` は物理 EMS では使われず、物理 EMS は各 30 分スロットの `/baseline` 登録値を使う（物理 EMS API [§9.4](ems-openapi-v2.md#94-有効電力制御-controlactive_power)）。`multi_component` メンバーへの `negawatt-spot` の指令も同様で、物理 EMS は `/baseline` の登録値（連系点の受電の基準値）を基準に consumer component と battery（放電による負荷補填）に配分する。必須チェック・記録と、上げ指令の応動可能量（consumer 単機メンバーの削減の上限）の算出のために、開始時刻を含むスロットの登録値を指定する。
 >
-> **`member_baselines[].baseline_kw` の用途と精算の関係**: 本フィールドは**指令時の按分計算（`baseline_kw + delta_kw` = 連系点目標電力）と各メンバーの schedule 記録用**であり、**DR 履行精算には使用されない**。`consumer` メンバーの DR 履行は物理 EMS 側で `dr_delivered_kwh = max(0, baseline_kwh - import_kwh)` として算出され、ここでの `baseline_kwh` は物理 EMS `/baseline` の 30 分粒度登録値の積分（[EMS §9.6.5](ems-openapi-v2.md#965-dr-履行評価への接続) 参照）。つまり、`member_baselines[].baseline_kw` が CBL と若干乖離していても精算結果は影響を受けない（指令時の按分配分にのみ影響する）。
+> **`member_baselines[].baseline_kw` の用途と精算の関係**: 本フィールドは**各メンバーの物理 EMS への指令の基準値（連系点目標電力 = `baseline_kw + delta_kw`）と schedule 記録用**であり（consumer 単機メンバーと、`multi_component` メンバーへの `negawatt-spot` の指令では、物理 EMS で `/baseline` の登録値に置き換わる）、**DR 履行精算には使用されない**。`consumer` メンバーと consumer component を含む `multi_component` メンバーの DR 履行は、物理 EMS 側で連系点の値から `dr_delivered_kwh = max(0, baseline_kwh - import_kwh)` として算出され、ここでの `baseline_kwh` は物理 EMS `/baseline` の 30 分粒度登録値の積分（[EMS §9.6.5](ems-openapi-v2.md#965-dr-履行評価への接続) 参照）。つまり、`member_baselines[].baseline_kw` が CBL と若干乖離していても精算結果は影響を受けない。`allocation_weight` による按分の比率の計算には使わない（下げ指令で generator・`multi_component` に分配するかどうか、発電抑制のクリップ、応動可能量の算出には使う。§6）。
 
 ### リクエストパラメータ定義
 
 | パラメータ | 型 | 必須 | 説明 |
 |-----------|------|------|------|
-| `type` | string | 必須 | `immediate`（即座指示）または`schedule`（スケジュール） |
-| `delta_kw` | number | `sku: "fcr"` 以外で必須（compound 含む）、`sku: "fcr"` では指定不可 | VPP 全体への電力変化量（kW）（-999999.9〜999999.9）。正: 上げ, 負: 下げ。単方向 Δ 電力。`sku: "compound"` 時は複合 ΔkW 約定量（FCR 以外の最大値）|
-| `fcr_response_kw` | number | `sku: "fcr"` で必須 / `sku: "compound"` かつ FCR を含む場合に指定 / それ以外は指定不可 | VPP 全体の FCR 応動可能量（kW）（0〜999999.9、双方向幅、絶対値・正値）。応動レンジ = `[baseline_kw - fcr_response_kw, baseline_kw + fcr_response_kw]`。compound に含まれる場合も同フィールドで FCR 部分を表現 |
-| `compound_breakdown` | object | **任意**（`sku: "compound"` 時の参考情報、`sku != "compound"` では指定不可）| VPP 全体の複合商品容量内訳（参考情報）。キーは `fcr_response_kw` / `s-frr` / `frr` / `rr` の 2 つ以上の組み合わせ。例: `{ "fcr_response_kw": 5000, "s-frr": -8000, "frr": -10000, "rr": -15000 }`。`fcr_response_kw` を含む場合はトップレベル `fcr_response_kw` と一致、`s-frr` / `frr` / `rr` は `delta_kw` 同符号。指定された場合は**最大値（絶対値）が `\|delta_kw\|` と一致**（内数ロジック）。応動制御はトップレベル `delta_kw` / `fcr_response_kw` が担い、本フィールドは応札内訳の記録・監査用（[ems-openapi-v2.md §7.4](ems-openapi-v2.md#74-複合商品-compound) 参照）|
-| `duration_minutes` | integer | immediateのみ必須 | 継続時間（1〜1440分） |
-| `start_time` | string | scheduleのみ必須 | 開始時刻（ISO 8601形式） |
-| `end_time` | string | scheduleのみ必須 | 終了時刻（ISO 8601形式） |
-| `sku` | string | 条件付き必須 | 応札商品SKU。下記SKU一覧参照。`fcr`の場合は必須、それ以外は任意。省略時は `null`（市場応札を伴わない運用指令）|
-| `member_baselines` | array | **必須** | **全 `in_service` メンバー分**の baseline_kw を指定（VPP は baseline を保管しない）。`out_of_service` メンバーは省略可だが、`type: schedule` では実行時刻までに `in_service` へ復帰しうるメンバーを含め**全登録メンバー分の指定を推奨**（実行時に baseline 未指定のまま `in_service` となったメンバーは `skipped_baseline_missing`）。不足時 400 `member_baselines_incomplete`、未登録 ems_id 混入時 400 `member_baselines_unknown_ems` |
+| `type` | string | 必須 | `schedule`（固定）。`immediate`（即座指示）と `duration_minutes` は v1.5 で廃止（指定時 400 `invalid_parameter`、物理 EMS API [§9.4](ems-openapi-v2.md#即座指示immediateの廃止) と同じ）|
+| `delta_kw` | number | `sku: "fcr"` 以外で必須（compound 含む）、`sku: "fcr"` では指定不可 | VPP 全体への電力変化量（kW）（-999999.9〜999999.9）。正: 下げ（受電増・発電減）, 負: 上げ（発電増・需要減）。単方向 Δ 電力。`sku: "compound"` 時は複合 ΔkW 約定量（FCR 以外の最大値）|
+| `fcr_response_kw` | number | `sku: "fcr"` で必須 / `sku: "compound"` かつ FCR を含む場合に指定 / それ以外は指定不可 | VPP 全体の FCR 応動可能量（kW）（0〜999999.9、双方向幅、絶対値。0.0 は取り消し用）。応動レンジ = `[baseline_kw - fcr_response_kw, baseline_kw + fcr_response_kw]`。compound に含まれる場合も同フィールドで FCR 部分を表現 |
+| `compound_breakdown` | object | **任意**（`sku: "compound"` 時の参考情報、`sku != "compound"` では指定不可。`null` は未指定と同じ扱い）| VPP 全体の複合商品容量内訳（参考情報）。キーは `fcr_response_kw` / `s-frr` / `frr` / `rr` の 2 つ以上の組み合わせ。例: `{ "fcr_response_kw": 5000, "s-frr": -8000, "frr": -10000, "rr": -15000 }`。`fcr_response_kw` を含む場合はトップレベル `fcr_response_kw` と一致、`s-frr` / `frr` / `rr` は `delta_kw` 同符号。指定された場合は**`s-frr` / `frr` / `rr` の最大値（絶対値）が `\|delta_kw\|` と一致**（内数ロジック。`fcr_response_kw` は含めない）。応動制御はトップレベル `delta_kw` / `fcr_response_kw` が担い、本フィールドは応札内訳の記録・監査用（[ems-openapi-v2.md §7.4](ems-openapi-v2.md#74-複合商品-compound) 参照）|
+| `start_time` | string | 必須 | 開始時刻（ISO 8601形式）。現在時刻+1分〜+90日、1 分単位（物理 EMS API [§8.2](ems-openapi-v2.md#82-スケジュール登録パラメータ未来時刻) と同じ）|
+| `end_time` | string | 必須 | 終了時刻（ISO 8601形式）。`start_time`+1分〜+24時間、1 分単位 |
+| `sku` | string\|null | 条件付き必須 | 応札商品SKU。下記SKU一覧参照。`fcr`の場合は必須、それ以外は任意。省略時は `null`（市場応札を伴わない運用指令）|
+| `member_baselines` | array | **必須**（待機指令を除く）| **全 `in_service` メンバー分**の baseline_kw を指定（VPP は baseline を保管しない）。`out_of_service` メンバーは省略可だが、実行時刻までに `in_service` へ復帰しうるメンバーを含め**全登録メンバー分の指定を推奨**（実行時に baseline 未指定のまま `in_service` となったメンバーは `skipped_baseline_missing`）。不足時 400 `member_baselines_incomplete`、未登録 ems_id 混入時 400 `member_baselines_unknown_ems`。待機指令では省略・空配列・一部のメンバーのみの指定も可で、削除済みで物理 EMS 上にスケジュール（実行中・開始 1 分前以内）が残るメンバーも指定できる（§6 待機指令の配信、§4.4）|
 
-> **`multi_component` メンバーの扱い**: VPP `/control/active_power` は **メンバー（物理 EMS）単位** で按分・配信する。`resource_type: "multi_component"` のメンバーに対しては**サイトレベル制御**（物理 EMS API の `site_kw` 相当）のみで、VPP リクエストに `component_id` フィールドはない。サイト内 component 個別指令（battery component のみ放電させる等）が必要な場合は、当該メンバーの物理 EMS API を直接呼び出すこと（[ems-openapi-v2.md §9.4](ems-openapi-v2.md#94-有効電力制御-controlactive_power) 参照）。VPP 配下メンバーへの按分はサイト合計 `current_kw` ベースで行われる。
+> **`multi_component` メンバーの扱い**: VPP `/control/active_power` は **メンバー（物理 EMS）単位** で按分・配信する。`resource_type: "multi_component"` のメンバーには、物理 EMS API の**サイトレベル制御**（サイト全体の `delta_kw` / `fcr_response_kw`）として配信し、各 component への配分は物理 EMS が行う（[ems-openapi-v2.md §9.4](ems-openapi-v2.md#94-有効電力制御-controlactive_power) 参照）。物理 EMS API の `component_id` 指定の指令は v2.3 で廃止された（物理 EMS API [§9.4](ems-openapi-v2.md#コンポーネント指定の指令component_idの廃止)）ため、component 個別の指令はできない。物理 EMS が 200 で受理した場合、物理 EMS 内の component への配分の結果（`dispatched_components` で全 component が `skipped_incompatible` となる場合や、実行時のクリップを含む）は VPP の `dispatch_status`・`uncovered_kw` に反映しない。実際の応動は `/status/details` の `members[].active_power.dispatched_delta_kw` と `delta_kw` の差で確認する。`allocation_weight` による按分はメンバー（サイト全体）単位で行い、component 単位では行わない。
 
 **市場応札SKU一覧**:
 
@@ -878,18 +868,18 @@ member_baselines = [{ ems_id: "X", baseline_kw: -1500.0 }]
 > - **`sku: "compound"` で FCR を含む**: `delta_kw`（複合 ΔkW 約定量）と `fcr_response_kw`（FCR 部分双方向応動幅）の**両方を指定**
 > - **`sku: "compound"` で FCR を含まない、または単独 SKU（FCR 以外）**: `delta_kw` が必須、`fcr_response_kw` は指定不可
 >
-> FCR は VPP 配下の `fcr_capable: true` メンバーへ `fcr_response_kw` を `allocation_weight` に従って按分し、各メンバーに `fcr_response_kw` として配信する。compound 時もこの動作は同じ。
+> FCR は VPP 配下の `fcr_capable: true` メンバーへ `fcr_response_kw` を `allocation_weight` に従って按分し、各メンバーに `fcr_response_kw` として配信する。FCR を含む compound では、`delta_kw` も `fcr_capable: true` のメンバーだけに同じ比率で按分する（各メンバーで `fcr_response_kw ≤ |delta_kw|` が保たれる。能力超過で `delta_kw` をクリップする場合も、`fcr_response_kw` が `|delta_kw|` を超えないようクリップする）。`fcr_capable: false` のメンバーは `skipped_incompatible`（`delta_kw` / `fcr_response_kw` とも `null`）で、503 も FCR と同じ条件で判定する。
 
 **member_baselines配列要素**:
 
 | パラメータ | 型 | 必須 | 説明 |
 |-----------|------|------|------|
-| `ems_id` | string | 必須 | 対象の物理 EMS ID（VPP登録済み、`in_service` メンバー）|
-| `baseline_kw` | number | 必須 | ベースライン電力値（kW）（-999999.9〜999999.9）。`consumer` メンバーは物理 EMS `/baseline` の該当 30 分スロット値、`generator` / `battery` はアグリの運転計画値 |
+| `ems_id` | string | 必須 | 対象の物理 EMS ID（VPP 登録済みメンバー。`out_of_service` のメンバーも指定可。待機指令では、削除済みで物理 EMS 上にスケジュールが残るメンバーも指定可）|
+| `baseline_kw` | number | 必須 | ベースライン電力値（kW）（-999999.9〜999999.9）。`consumer` 単機メンバーは物理 EMS `/baseline` の開始時刻を含む 30 分スロット値（物理 EMS では使われず、各スロットの `/baseline` 登録値が使われる。`multi_component` メンバーへの `negawatt-spot` の指令も同様）、`generator` / `battery` はアグリの運転計画値 |
 
 #### バリデーション一覧
 
-物理 EMS API [§9.4 バリデーション](ems-openapi-v2.md#94-有効電力制御-controlactive_power) と整合する形で、VPP レベルの整合性チェックは以下の通り実施。
+物理 EMS API [§9.4 バリデーション](ems-openapi-v2.md#バリデーション) と整合する形で、VPP レベルの整合性チェックは以下の通り実施。
 
 | 条件 | エラーコード | error_type | 対処 |
 |------|:----:|------------|------|
@@ -898,14 +888,17 @@ member_baselines = [{ ems_id: "X", baseline_kw: -1500.0 }]
 | `sku: "compound"` で `delta_kw` 未指定 | 400 | `delta_kw_required` | 複合商品では複合 ΔkW 約定量が必須 |
 | `sku != "fcr"` かつ `sku != "compound"` で `delta_kw` 未指定 | 400 | `delta_kw_required` | 単独 SKU（FCR 以外）では必須 |
 | `sku != "fcr"` かつ `sku != "compound"` で `fcr_response_kw` 指定 | 400 | `fcr_response_kw_not_allowed` | スタンドアロン SKU（FCR / compound 以外）では指定不可 |
-| `fcr_response_kw < 0` | 400 | `fcr_response_kw_must_be_positive` | 双方向幅は正値のみ |
-| `delta_kw` が VPP合計利用可能電力を超過（**`type: immediate` のみ**）| 400 | `invalid_parameter` | 上限値 = 現在の合計 `import/export_power_available`。`type: schedule` では登録時チェックなし（将来時点の能力は変動するため。実行時に超過分はクリップし `uncovered_kw` に積算）|
-| `member_baselines` 未指定または空配列 | 400 | `member_baselines_required` | 全 `in_service` メンバー分の baseline_kw を必須指定 |
-| `member_baselines[]` に `in_service` メンバーの一部が欠落 | 400 | `member_baselines_incomplete` | 全 `in_service` メンバー分を漏れなく指定 |
-| `member_baselines[].ems_id` がVPPに未登録 | 400 | `member_baselines_unknown_ems` | メンバー登録を先に実施 |
+| `fcr_response_kw < 0` | 400 | `fcr_response_kw_must_be_positive` | 双方向幅は 0 以上 |
+| `type` が `schedule` 以外、または `duration_minutes` を指定 | 400 | `invalid_parameter` | v1.5 で廃止。`type: "schedule"` と `start_time` / `end_time` で登録 |
+| `start_time` / `end_time` が範囲外、または秒以下が 0 でない | 400 | `invalid_parameter` | §10 の範囲内で 1 分単位で指定 |
+| `member_baselines` 未指定または空配列（待機指令を除く）| 400 | `member_baselines_required` | 全 `in_service` メンバー分の baseline_kw を必須指定 |
+| `member_baselines[]` に `in_service` メンバーの一部が欠落（待機指令を除く）| 400 | `member_baselines_incomplete` | 全 `in_service` メンバー分を漏れなく指定 |
+| `member_baselines[].ems_id` がVPPに未登録（待機指令で、削除済みで物理 EMS 上にスケジュール（実行中・開始 1 分前以内）が残るメンバーを除く）| 400 | `member_baselines_unknown_ems` | メンバー登録を先に実施 |
 | `member_baselines[]` に同一 `ems_id` が重複 | 400 | `member_baselines_duplicate` | 各メンバーは 1 件のみ指定可 |
-| 配下 `dispatchable` メンバー = 0（全員 out_of_service / weight=0）| 503 | `no_dispatchable_members` | `/status` で稼働状況を確認 |
-| FCR で `fcr_capable: true` メンバー = 0 | 503 | `no_dispatchable_members` | FCR応動可能なメンバー登録 |
+| 配下 `dispatchable` メンバー = 0（全員 out_of_service / weight=0。待機指令を除く。POST 時点で判定）| 503 | `no_dispatchable_members` | `/status` で稼働状況を確認し、復帰後に再送 |
+| FCR・FCR を含む `compound` で、`fcr_capable: true` かつ `in_service` かつ `allocation_weight>0` のメンバー = 0 | 503 | `no_dispatchable_members` | FCR応動可能なメンバー登録 |
+
+> `compound` の内数チェック（`compound_breakdown_*`、`fcr_response_kw` が `|delta_kw|` を超える場合）と `schedule_split_too_narrow` は、[§9 エラーコード体系](#9-エラーコード体系) を参照。
 
 **メンバー単位の整合性チェック（VPP は配信時に skipped_* で扱う）**:
 
@@ -915,20 +908,29 @@ VPP は配下メンバーの種別不一致を **エラーではなく、各メ�
 |------|----------------|------|
 | メンバーが `status: 9`（out_of_service）| `skipped_out_of_service` | 残メンバーで自動再按分 |
 | メンバーの `allocation_weight: 0` | `skipped_weight_zero` | 一時除外 |
-| FCR で `fcr_capable: false` メンバー | `skipped_incompatible` | 残 fcr_capable メンバーで按分 |
-| 上げ指令で `generator` / `consumer` メンバー（受電不可）| `skipped_incompatible` | battery メンバーで再按分 |
-| 上げ指令で `site_import_max_kw=0` の `multi_component` メンバー（受電不可）| `skipped_incompatible` | 同上 |
-| FIT 区分の generator メンバーへ市場応札 SKU | `skipped_incompatible` | FIT 電源は市場応札不可（`site_capability.marketable: []`、物理 EMS [§9.4](ems-openapi-v2.md#94-有効電力制御-controlactive_power) と整合）|
-| `consumer` 単機メンバーへ `jepx-da` / `jepx-ttv` 等の送電系SKU | `skipped_incompatible` | 逆潮流不可（物理 EMS [§9.4 逆潮流規制](ems-openapi-v2.md#94-有効電力制御-controlactive_power) と整合）|
+| FCR、または FCR を含む compound で `fcr_capable: false` メンバー | `skipped_incompatible` | 残 fcr_capable メンバーで按分 |
+| 下げ指令で `consumer` 単機メンバー、または `baseline_kw` が 0 以上（発電計画なし）の `generator` メンバー | `skipped_incompatible` | 残メンバーで再按分（generator は計画発電量の範囲で発電抑制として分配）|
+| 下げ指令で、`baseline_kw` が 0 以上の `site_import_max_kw=0` の `multi_component` メンバー（受電不可で、下げる余地がない）| `skipped_incompatible` | 同上（`baseline_kw` が負のメンバーには、連系点目標 `baseline_kw + delta_kw` が 0 を超える分をクリップして分配）|
+| 下げ指令で、consumer component のみで構成された `multi_component` メンバー | `skipped_incompatible` | 同上 |
+| FIT 区分の generator メンバーへの待機指令以外の指令（市場応札 SKU、`sku: null` の運用指令）| `skipped_incompatible` | FIT 電源は指令の対象外（`site_capability.marketable: []`、物理 EMS [§9.4](ems-openapi-v2.md#94-有効電力制御-controlactive_power) と整合）。待機指令は配信する |
+| 上げ指令で、変動電源（`generator_kind` が `pv` / `wind`）の generator 単機メンバー、または `dr_capable: false` の consumer 単機メンバー | `skipped_incompatible` | 物理 EMS では 400 `not_supported`（物理 EMS [§9.4](ems-openapi-v2.md#94-有効電力制御-controlactive_power)）。残メンバーで再按分 |
+| `consumer` 単機メンバーへ `jepx-da` / `jepx-ttv` 等の送電系SKU | `skipped_incompatible` | 逆潮流不可（物理 EMS [§9.4 逆潮流規制](ems-openapi-v2.md#逆潮流規制送電上限) と整合）|
 
-> **配下メンバー単位の物理 EMS API バリデーション結果**: 各メンバーへの配信時、物理 EMS API の `/control/active_power` 側のバリデーション（`sku_not_marketable`、`reverse_power_flow_forbidden` 等）に該当した場合、VPP は当該メンバーを `skipped_incompatible` として扱い、`skip_reason` に物理 EMS側の `error_type` を格納した上で `uncovered_kw` に積算する。VPP リクエスト全体は 200 OK で受理される。
+> **skip 理由の優先順位**: 1 つのメンバーが複数のスキップ理由に該当する場合は、`skipped_out_of_service` > `skipped_weight_zero` > `skipped_incompatible` > `skipped_baseline_missing` の順で 1 つを返す。
 
-**物理 EMS側エラーのVPPでの扱い**:
+> **配下メンバー単位の物理 EMS API バリデーション結果**: 各メンバーへの配信時、物理 EMS API の `/control/active_power` 側のバリデーション（`sku_not_marketable`、`reverse_power_flow_forbidden` 等）に該当した場合、VPP は当該メンバーを `skipped_incompatible` として扱い、`skip_reason` に物理 EMS側の `error_type` を格納した上で `uncovered_kw` に積算する（待機指令を除く。[待機指令の配信](#待機指令の配信)）。VPP リクエスト全体は 200 OK で受理される。
+
+#### 待機指令の配信
+
+待機指令（`sku` が `null` または省略、かつ `delta_kw` が 0）は、`in_service` 状態・`allocation_weight`・メンバー種別にかかわらず**全登録メンバーと、削除済みで物理 EMS 上にスケジュールが残るメンバーへ配信**する（削除済みのメンバーへは残したスケジュールのうち最も遅い終了時刻までの部分だけを配信する。[§4.4](#44-delete-membersems_id削除)。`skipped_out_of_service` / `skipped_weight_zero` / `skipped_incompatible` / `skipped_baseline_missing` にしない）。停止中のメンバーにも配信することで、復帰後に古い指令が実行されることを防ぐ（物理 EMS は `status: 9` でもスケジュール登録を受理する）。停止中のメンバーへの待機指令の `dispatch_status` は、実行時刻に停止中のままでも `dispatched` とする（`skipped_out_of_service` にしない）。全メンバーが配信対象外の状態でも 503 にしない。待機指令では `member_baselines[]` を省略・空配列・一部のメンバーのみの指定にでき、含まれないメンバーへは `baseline_kw` なしで配信する（物理 EMS 上では `baseline_kw` 0 として扱われる。consumer 単機メンバーは `/baseline` の登録値。物理 EMS API [§9.5.2](ems-openapi-v2.md#952-スケジュール取得-get-controlactive_powerschedules)）。待機中もベースラインを維持するメンバー（generator を含むメンバー、consumer を含む `multi_component` メンバー等）は、`member_baselines[]` に元の指令と同じ値を必ず含める（省略すると 0 kW を基準に運転し、generator では発電停止に相当する）。待機指令は物理 EMS 側でも DR 指示のバリデーションの対象外（物理 EMS API [§9.4](ems-openapi-v2.md#dr-指示の追加バリデーション)）。物理 EMS が待機指令を拒否した場合は、当該メンバーを `failed` とし、`skip_reason` に物理 EMS の `error_type` を格納する。
+
+#### 物理 EMS 側エラー・実行時の扱い
 
 | 物理 EMS応答 | VPP側の扱い |
 |---|---|
-| 400 / 409 / 422 系バリデーション（`sku_not_marketable` / `dr_cooldown_active` / `dr_duplicate_dispatch` / `baseline_not_configured` / `reverse_power_flow_forbidden` 等）| `dispatch_status: skipped_incompatible` + `skip_reason` に当該 `error_type` を格納、`uncovered_kw` に積算 |
+| 400 / 409 / 422 系バリデーション（待機指令を除く。`sku_not_marketable` / `dr_cooldown_active` / `dr_duplicate_dispatch` / `baseline_not_configured` / `reverse_power_flow_forbidden` 等）| `dispatch_status: skipped_incompatible` + `skip_reason` に当該 `error_type` を格納、`uncovered_kw` に積算 |
 | 通信断・タイムアウト・5xx | 派生 `Idempotency-Key` で最大 3 回再試行 → 失敗確定で `dispatch_status: failed` + `skip_reason` に `delivery_failed` を格納、`uncovered_kw` に積算 |
+| （配信の遅れで）配信時点で `end_time` までの残りが 1 分未満 | 登録せず `dispatch_status: failed` + `skip_reason` に `delivery_failed` を格納、`uncovered_kw` に積算（待機指令以外）|
 
 **按分計算式**:
 
@@ -951,29 +953,30 @@ dispatched_kw(i)   = baseline_kw(i) + delta_kw(i)
 > 蓄電所C: -49.0×(100/200) = -24.5 kW  
 > uncovered_kw = 0.0
 
-**上げ指令時の generator・consumer・`multi_component` の扱い**:
+**指令の向き別の generator・consumer・`multi_component` の扱い**:
 
 | `delta_kw` の符号 | `generator` / `consumer` への扱い | `multi_component` への扱い | `dispatch_status` |
 |------------------|----------------------------------|-------------------|-------------------|
-| 負（下げ/発電/削減） | 通常通り分配 | 通常通り分配（サイト合計として処理） | `dispatched` または `skipped_*` |
-| 正（上げ） | 分配スキップ（受電不可）。残余を `battery` および受電可 `multi_component` で再按分 | `site_import_max_kw>0` の場合は受電可として扱う。`site_import_max_kw=0` のサイトは分配スキップ | generator/consumer: `skipped_incompatible`、受電不可 `multi_component`: `skipped_incompatible` |
+| 負（上げ：放電・発電・削減） | 通常通り分配（変動電源（`pv` / `wind`）・FIT 区分の generator と `dr_capable: false` の consumer はスキップ） | 通常通り分配（サイト合計として処理） | `pending` または `skipped_*` |
+| 正（下げ） | generator: 発電抑制として分配（抑制できるのは計画発電量まで。連系点目標 `baseline_kw + delta_kw` が 0 を超える分はクリップし、ほかのメンバーへ再按分（最終残余は `uncovered_kw` に積算）。`baseline_kw` が 0 以上のメンバーと FIT 区分のメンバーは分配スキップ）。consumer: 分配スキップ。スキップ分は残メンバーで再按分 | `site_import_max_kw>0` の場合は受電可として扱う。`site_import_max_kw=0` のサイトは、`baseline_kw` が 0 以上なら分配スキップ。負なら連系点目標 `baseline_kw + delta_kw` が 0 を超える分をクリップし、ほかのメンバーへ再按分。consumer component のみのサイトは分配スキップ | スキップ時は `skipped_incompatible` |
 
-> **`multi_component` の上げ指令対応**: 上げ指令（`delta_kw > 0` = 受電方向）の可否は **`site_import_max_kw`** で判定する（`site_export_max_kw` は送電＝逆潮流側の制約であり、上げ指令の可否判定には用いない。物理 EMS API [§3.4](ems-openapi-v2.md#34-逆潮流可否の判定) 参照）。`multi_component` メンバーに battery component が含まれる場合はサイトレベルで受電可能（`site_kw > 0` の方向）。consumer component のみで構成されたサイトは上げ指令の分配対象外（`skipped_incompatible`）。詳細は物理 EMS API（[ems-openapi-v2.md §3.1](ems-openapi-v2.md#31-統一リソースモデルcomponents-ベース)）参照。
+> **`multi_component` の下げ指令対応**: 下げ指令（`delta_kw > 0` = 受電方向へのΔ。generator では発電抑制）の可否は **`site_import_max_kw`** で判定する（`site_export_max_kw` は送電＝逆潮流側の制約であり、下げ指令の可否判定には用いない。物理 EMS API [§3.4](ems-openapi-v2.md#34-逆潮流可否の判定) 参照）。`site_import_max_kw > 0` のサイトには分配する。`site_import_max_kw = 0` のサイトは、`baseline_kw` が負（送電中）なら連系点目標（`baseline_kw + delta_kw`）が 0 になるまで分配し（generator component の発電抑制など。0 を超える分はクリップしてほかのメンバーへ再按分）、`baseline_kw` が 0 以上なら分配をスキップする（`skipped_incompatible`）。consumer component のみで構成されたサイトは下げ指令の分配対象外（`skipped_incompatible`）。詳細は物理 EMS API（[ems-openapi-v2.md §3.1](ems-openapi-v2.md#31-統一リソースモデルcomponents-ベース)）参照。
 
-**上げ指令時のbattery再按分式**:
+**下げ指令時の再按分式**:
 
-generator/consumer をスキップした後、`battery` かつ `in_service` かつ `weight>0` のメンバーのみで再按分する。
+上表で分配をスキップするメンバー（consumer 単機メンバー、`baseline_kw` が 0 以上の generator メンバー、FIT 区分の generator メンバー、`baseline_kw` が 0 以上の `site_import_max_kw=0` の `multi_component` メンバー、consumer component のみの `multi_component` メンバー）を除いた、`in_service` かつ `weight>0` のメンバーで再按分する。generator メンバーへの配分のうち、計画発電量（`-baseline_kw`）を超える分はクリップし、ほかの能力超過と同じく余裕のあるメンバーへ再按分する（最終残余は `uncovered_kw` に積算。§6 の注意事項）。`site_import_max_kw=0` の `multi_component` メンバーへの配分のうち、連系点目標が 0 を超える分も同様にクリップする。
 
 ```
-battery再按分比率(i) = weight_i / Σweight（in_serviceかつweight>0なbatteryのみ）
-各battery delta_kw(i) = delta_kw × battery再按分比率(i)
+再按分比率(i) = weight_i / Σweight（分配対象の in_service かつ weight>0 のメンバーのみ）
+各メンバー delta_kw(i) = delta_kw × 再按分比率(i)
 ```
 
-例: battery 2台（weight=100, 100）、consumer 1台（weight=100）で上げ指令の場合
+例: battery 2台（weight=100, 100）、発電計画のある generator（FIT 区分以外）1台（weight=100）、consumer 単機 1台（weight=100）で下げ指令の場合
 ```
-consumer をスキップ → battery 2台のΣweight = 100 + 100 = 200
-battery A delta_kw(i) = delta_kw × (100 / 200) = delta_kw × 50%
-battery B delta_kw(i) = delta_kw × (100 / 200) = delta_kw × 50%
+consumer をスキップ → Σweight = 100 + 100 + 100 = 300
+battery A delta_kw(i) = delta_kw × (100 / 300)
+battery B delta_kw(i) = delta_kw × (100 / 300)
+generator delta_kw(i) = delta_kw × (100 / 300)（計画発電量を超える分はクリップし battery A・B へ再按分）
 ```
 
 **FCR応動量の按分と能力超過時の挙動**:
@@ -986,11 +989,12 @@ fcr_response_kw(i) = fcr_response_kw × (weight_i / Σweight_fcr_capable_in_serv
 
 メンバーiの能力上限:
 fcr_capacity_max(i) = min(
-  baseline_kw(i) - max_export_floor(i),    // 下方向応動可能幅（送電側上限まで）
-  max_import_ceiling(i) - baseline_kw(i)   // 上方向応動可能幅（受電側上限まで）
+  baseline_kw(i) - max_export_floor(i),    // 送電方向（上げ側）の応動可能幅（送電側上限まで）
+  max_import_ceiling(i) - baseline_kw(i)   // 受電方向（下げ側）の応動可能幅（受電側上限まで）
 )
-  ※ battery: max_import_ceiling = baseline_kw + import_power_available
-            max_export_floor   = baseline_kw - export_power_available
+  ※ battery: max_import_ceiling = import_power_available（連系点の受電可能電力）
+            max_export_floor   = -export_power_available（連系点の送電可能電力）
+            （下げ・上げの応動可能量 import_power_available − baseline_kw / export_power_available + baseline_kw と同じ読み方）
   ※ generator (thermal/pumped_storage 等): rated_output_kw / min_output_kw との差
   ※ consumer (高速応答DR): contract_kw / max_dr_reduction_kw との差
 
@@ -999,33 +1003,36 @@ if fcr_response_kw(i) > fcr_capacity_max(i):
     overflow(i)        = fcr_response_kw(i) - fcr_capacity_max(i)
     fcr_response_kw(i) = fcr_capacity_max(i)
     残余を他の余裕メンバーで再按分（上限到達まで反復）
-    最終残余は uncovered_kw に積算
+    最終残余は uncovered_kw に積算（sku: "fcr" の場合。FCR を含む compound は下記の注意事項）
 ```
 
 **例: 3台構成、能力超過ケース（fcr_response_kw=3000）**:
 
 | EMS | weight | 初期按分 | 能力上限 | クリップ後 | 備考 |
 |-----|:------:|:--------:|:--------:|:----------:|------|
-| 蓄電所A | 100 | 1000 | 800 | **800** | 200 オーバー → 残余按分対象 |
-| 蓄電所B | 100 | 1000 | 1500 | **1100** | 余裕 500。A の超過 200 のうち weight 比で 100 を吸収 |
-| 蓄電所C | 100 | 1000 | 1100 | **1100** | 余裕 100。A の超過 200 のうち weight 比で 100 を吸収（ちょうど上限到達）|
+| 蓄電所P | 100 | 1000 | 800 | **800** | 200 オーバー → 残余按分対象 |
+| 蓄電所Q | 100 | 1000 | 1500 | **1100** | 余裕 500。P の超過 200 のうち weight 比で 100 を吸収 |
+| 蓄電所R | 100 | 1000 | 1100 | **1100** | 余裕 100。P の超過 200 のうち weight 比で 100 を吸収（ちょうど上限到達）|
 
 ```
 uncovered_kw = 3000 - (800 + 1100 + 1100) = 0  // 完全補完
-※ もし全メンバーが上限到達した場合、uncovered_kw に正値として積算
+※ もし全メンバーが上限到達した場合、uncovered_kw に正値として積算（sku: "fcr" の場合）
 ```
 
 **注意事項**:
-- 未補完の電力量はレスポンスの`uncovered_kw`に返す（0.0の場合は完全補完）。`uncovered_kw`は`delta_kw`と同じ符号（下げ指令なら負値）で返す
-- **FCR の場合の `uncovered_kw`**: FCR は双方向幅（絶対値・正値）のため、`uncovered_kw` も常に正値で返す（不足量の絶対値）
-- **分配可能メンバーが存在しない場合（全員`out_of_service`または`allocation_weight=0`、FCR時は `fcr_capable: true` メンバーが0台）は503エラー**
-- 指令値が各EMSの定格を超えた場合はクリップし`uncovered_kw`に積算
-- スケジュール実行中に`/members/{ems_id}`でパラメータ変更・削除を行っても、**実行中スケジュールへの影響はない**（変更は次回指令から反映）。削除の場合、実行中スケジュール完了後にメンバーが除外される
-- **`immediate` の `duration_minutes` 終了後**: 各物理 EMSは待機状態（`delta_kw = 0`）に移行する。VPP APIからの明示的な待機指令は不要
-- **`immediate` と `schedule` の競合（同一時刻に両者が存在する場合）**: **schedule 優先**。`immediate` 実行中に `schedule` の開始時刻が到来した場合は `schedule` へ自動遷移する（物理 EMS API [§9.4 即座指示の `duration_minutes` 終了後の挙動](ems-openapi-v2.md#94-有効電力制御-controlactive_power) と同方針）。下記の後勝ちルール（schedule 同士の重複解決）とは別概念
-- **`type: schedule` 実行時の baseline 欠落**: 実行時再評価で `in_service` となったメンバーに `member_baselines[]` の該当エントリが無い場合、当該メンバーは **`skipped_baseline_missing`** としてスキップし、残メンバーで自動再按分する（VPP は baseline を保管・補完しない）
-- **同一時間帯のスケジュール重複**: `type: schedule` を再登録した場合、後勝ちルールで上書き。完全一致時は `schedule_id` を引き継ぐ（新ID発番なし）。中間部分重複・前半重複・後半重複・完全包含のケースでは複数 `schedule_id` が発番される。レスポンスの `affected_schedules` 配列で全 ID と動作（`created` / `inherited` / `split` / `deleted`）を返却する
-- **実行中スケジュールへの上書き POST**: 後勝ち上書きは実行中のスケジュールにも適用可能。新規 `start_time` は現在時刻+1分以降（物理 EMS API §8.2）のため、実行中スケジュールは interval splitting により**実行済み部分（既存 ID 継承、実績として保持）と置換部分**に分割される。削除制約（実行中・開始 1 分前以内・完了済みの DELETE 不可、409）は **DELETE にのみ適用**され、上書き POST には適用されない（GC 指令の当日変更を可能にするため）
+- 未補完の電力量はレスポンスの`uncovered_kw`に返す（0.0の場合は完全補完）。`uncovered_kw`は`delta_kw`と同じ符号（上げ指令なら負値）で返す
+- **FCR の場合の `uncovered_kw`**: FCR は双方向幅（絶対値）のため、`uncovered_kw` も 0 以上で返す（不足量の絶対値）。FCR を含む `compound` では、`uncovered_kw` は ΔkW 部分の不足量（`delta_kw` と同じ符号）とし、FCR 部分の不足は、`dispatch_status` が `skipped_*` / `failed` 以外のメンバーの `members[].fcr_response_kw` の合計とリクエストの `fcr_response_kw` の差で確認する（物理 EMS が拒否したメンバーと `failed` のメンバーも配分値を返すため、合計から除く）。この確認は POST 時点の配分に対するもので、§7.1 の一覧の `fcr_response_kw` は実行時の再按分を反映しない。実行中の配分は `/status/details` の `members[].fcr_response_kw` で確認する
+- **分配可能メンバーが存在しない場合（全員`out_of_service`または`allocation_weight=0`、FCR・FCR を含む compound の時は `fcr_capable: true` かつ `in_service` かつ `allocation_weight>0` のメンバーが0台）は503エラー**（待機指令を除く）。判定は POST 時点のメンバーの状態で行う（全員が一時的に停止中の場合は、復帰後に再送する）。POST 後、実行時の再評価で全メンバーがスキップとなった場合は、エラーにせず、指令値の全量を `uncovered_kw`（§7.1 の一覧）に積算する。POST 時点で、分配対象（`in_service` かつ `allocation_weight>0`）のメンバーが VPP の判定により全員 `skipped_incompatible` となる場合（下げ指令で分配できるメンバーがない等。`fcr_capable: true` かつ `in_service` かつ `allocation_weight>0` のメンバーが 0 で 503 となる FCR・FCR を含む `compound` を除く）も、503 にせず全量を `uncovered_kw` に積算する
+- **物理 EMS への配信時刻**: VPP から物理 EMS への配信には、物理 EMS 側の `start_time` の下限（現在時刻+1分）を適用しない。再試行などで配信時点が `start_time` を過ぎた場合は、配信時点を分単位に切り上げた時刻から `end_time` までを登録する（残りが 1 分未満の場合は登録しない。物理 EMS API [§8.2](ems-openapi-v2.md#82-スケジュール登録パラメータ未来時刻)）。登録しなかったメンバーは `failed`（`skip_reason: delivery_failed`）とし、待機指令以外では配分量を再按分せず `uncovered_kw` に積算する
+- 配分値が各メンバーの応動可能量（`baseline_kw` を基準とした Δ の上限）を超える場合は、超過分をクリップし、余裕のあるほかの分配対象メンバーへ `allocation_weight` で再按分する（上限到達まで反復。FCR と同じ）。最終残余は `uncovered_kw` に積算。応動可能量は、下げ指令（正）では `import_power_available − baseline_kw`、上げ指令（負）では `export_power_available + baseline_kw` の大きさとする（§5 の値。generator 単機では下げ指令の上限が計画発電量 `−baseline_kw`、consumer 単機では上げ指令の上限が `baseline_kw` になる）。consumer 単機メンバーの削減は `max_dr_reduction_kw` も上限とする。`multi_component` メンバーへの `negawatt-spot` の指令では、実際の削減の上限は物理 EMS の中で決まり（consumer component の `max_dr_reduction_kw` と battery の負荷補填の範囲）、超える分は VPP の `uncovered_kw` に反映しない（物理 EMS API [§9.4](ems-openapi-v2.md#dr-指示の追加バリデーション)）
+- POST の後に登録したメンバーは、登録済みのスケジュールの配分と `members[]` に含めない（次の指令から分配対象）
+- スケジュール実行中に`/members/{ems_id}`でパラメータ変更・削除を行っても、**実行中スケジュールへの影響はない**（パラメータ変更は次回指令から反映）。削除の場合、メンバーは削除の時点で `/members` から除かれ、実行中・開始 1 分前以内のスケジュールは完了まで物理 EMS 上で実行される（§7.1 の `members[]` にも残る。開始の 1 分以上前のスケジュールは、削除時に当該メンバーの物理 EMS 上からも削除し、当該メンバーへの配分は実行時に残りのメンバーへ再按分する。§4.4）
+- **後勝ちルールの適用順序**: VPP スケジュールと、メンバーの物理 EMS 上のほかのスケジュール（物理 EMS API に直接登録したもの等）との後勝ちルールの適用順序は、VPP への POST 時点で決まる。実行時の再評価（`in_service` 状態）で配分値が変わっても、適用順序は変わらない。VPP への POST の後に物理 EMS API に直接登録されたスケジュールは、再評価で配分値を更新しても上書きしない
+- **スケジュール実行終了後**: スケジュールの実行が終わると（`end_time` 到達）、当該物理 EMS 上でほかに実行中のスケジュール（VPP から配信したもの・物理 EMS API に直接登録したものを含み、SKU を問わない）がなければ、各物理 EMS は指令のない状態（battery: 自律運転、generator: 発電抑制の指令を解除、consumer: DR 解除）に移行する。VPP API からの明示的な待機指令は不要（物理 EMS API [§9.4 指令終了後の挙動](ems-openapi-v2.md#指令終了後の挙動) と同方針）
+- **実行時の baseline 欠落**: 実行時再評価で `in_service` となったメンバーに `member_baselines[]` の該当エントリが無い場合、当該メンバーは **`skipped_baseline_missing`** としてスキップし、残メンバーで自動再按分する（VPP は baseline を保管・補完しない）。待機指令は対象外で、`member_baselines[]` に含まれないメンバーへも `baseline_kw` なしで配信する（[待機指令の配信](#待機指令の配信)）
+- **同一時間帯のスケジュール重複**: 同一時間帯に再登録した場合、上書き関係にある SKU（下記「後勝ちルールの適用範囲」）の既存スケジュールは後勝ちルールで上書き。同一 SKU（`jepx-da` ⇄ `jepx-ttv` を含む）かつ時間帯が完全一致する場合は `schedule_id` を引き継ぐ（新ID発番なし）。それ以外は今回登録された区間に新規 `schedule_id` を発番し、中間部分重複では分割で生じた後ろの部分にも新規 `schedule_id` を発番する。レスポンスの `affected_schedules` 配列で全 ID と動作（`created` / `inherited` / `split` / `deleted`）を返却する
+- **配信されないメンバーの既存スケジュール**: 新しい指令で `skipped_*` となったメンバーについても、上書きされた VPP スケジュールの当該メンバーの部分は、後勝ちルールで削除・分割する（上書きは VPP スケジュールの全メンバーに及ぶ）。当該メンバーの物理 EMS 上の対応するスケジュールは、開始の 1 分以上前であれば削除・分割するが、実行中・開始 1 分前以内のもの（物理 EMS では DELETE できない）は物理 EMS 上に残る。確実に止めるには待機指令で上書きする（§7.2）。物理 EMS API に直接登録されたスケジュールは、配信されないメンバーでは変わらない
+- **実行中スケジュールへの上書き POST**: 後勝ち上書きは実行中のスケジュールにも適用可能。新規 `start_time` は現在時刻+1分以降（物理 EMS API §8.2）のため、実行中スケジュールは interval splitting により**新規 `start_time` までの部分（既存 ID 継承、実行済みの実績を含む）と置換部分**に分割される。削除制約（実行中・開始 1 分前以内・完了済みの DELETE 不可、409）は **DELETE にのみ適用**され、上書き POST には適用されない（GC 指令の当日変更を可能にするため）。実行中の指令の取り消しは、待機指令による上書きで行う（§7.2）
 - **後勝ちルールの適用範囲**（「異なる市場応札 SKU 同士のみ併存、それ以外は上書き」）:
   - 同一期間 + **異なる市場応札 SKU 同士**（**`jepx-da` ⇄ `jepx-ttv` を除く**。例: `frr` ⇄ `rr`、`compound` ⇄ `rr-fit`、`compound` ⇄ `frr`）→ **併存可能**（別 `schedule_id` で並列記録、複合商品 `compound` と単独 SKU の同時保有を成立させるため）
   - 同一期間 + **`jepx-da` ⇄ `jepx-ttv`** → **上書き**（同一の kWh ディスパッチカテゴリとして扱う、5 ケース処理。物理 EMS API [§9.5.1](ems-openapi-v2.md#951-スケジュール重複時の動作後勝ちルール) / [§10.3](ems-openapi-v2.md#103-jepx-時間前市場jepx-ttv) と整合）
@@ -1040,10 +1047,11 @@ uncovered_kw = 3000 - (800 + 1100 + 1100) = 0  // 完全補完
 
 | 発生原因 | 説明 |
 |---------|------|
-| 残メンバーの能力上限到達 | 再按分後の指令値が各EMSの `import/export_power_available` を超え、クリップされた |
-| 再按分先の不足 | `out_of_service`・`skipped_*`・`failed` メンバー除外後の再按分で、残メンバー全員が能力上限に到達した |
+| 残メンバーの能力上限到達 | 再按分後の指令値が各メンバーの応動可能量（§6 の注意事項）を超え、クリップされた |
+| 再按分先の不足 | VPP が事前に判定してスキップしたメンバー（`skipped_out_of_service` / `skipped_weight_zero` / VPP の種別判定による `skipped_incompatible` / `skipped_baseline_missing`）を除いて再按分した結果、残メンバー全員が能力上限に到達した |
+| 物理 EMS の拒否・配信失敗 | 物理 EMS のバリデーションで拒否されたメンバー（`skipped_incompatible`、`skip_reason` に物理 EMS の `error_type`）と `failed` のメンバーへの配分量。配信後に判明するため再按分しない |
 
-> 自動再按分により、メンバー除外**そのもの**では未補完は発生しない（残メンバーに十分な能力がある限り `uncovered_kw = 0.0`）。
+> VPP が事前に判定してスキップしたメンバーは自動再按分するため、スキップ**そのもの**では未補完は発生しない（残メンバーに十分な能力がある限り `uncovered_kw = 0.0`）。物理 EMS の拒否・配信失敗の分は再按分せず、そのまま `uncovered_kw` に積算する。
 
 アグリゲーター側の対応例（VPP APIは関与しない）:
 - `uncovered_kw` を計量・精算システムへ記録
@@ -1052,7 +1060,7 @@ uncovered_kw = 3000 - (800 + 1100 + 1100) = 0  // 完全補完
 
 ### 冪等性（Idempotency-Key）
 
-物理 EMS API [§9.4 冪等性](ems-openapi-v2.md#94-有効電力制御-controlactive_power) と同形式で `Idempotency-Key` ヘッダーをサポート。クライアント側のリトライ処理によって同一指令が重複配信されることを防ぐ。
+物理 EMS API [§9.4 冪等性](ems-openapi-v2.md#冪等性) と同形式で `Idempotency-Key` ヘッダーをサポート。クライアント側のリトライ処理によって同一指令が重複配信されることを防ぐ。
 
 #### スコープ
 - **VPP ID 単位** で管理（同一キーでも別 VPP なら独立）
@@ -1080,17 +1088,16 @@ uncovered_kw = 3000 - (800 + 1100 + 1100) = 0  // 完全補完
 |--------|------|------|------|
 | `vpp_id` | string | - | VPP識別子 |
 | `message` | string | - | 処理結果メッセージ |
-| `control_type` | string | - | `immediate` または `schedule` |
-| `delta_kw` | number\|null | kW | 指示したVPP全体の電力変化量（FCR以外）。正: 上げ, 負: 下げ。FCR 時は `null` |
+| `control_type` | string | - | `schedule`（固定）|
+| `delta_kw` | number\|null | kW | 指示したVPP全体の電力変化量（FCR以外）。正: 下げ（受電増・発電減）, 負: 上げ（発電増・需要減）。FCR 時は `null` |
 | `fcr_response_kw` | number\|null | kW | VPP全体の FCR 応動可能量（双方向幅、絶対値）。`sku: "fcr"` または `sku: "compound"` で FCR を含む場合に非null |
 | `compound_breakdown` | object\|null | kW | VPP 全体の複合商品容量内訳（参考情報）。`sku: "compound"` でクライアントが指定した場合のみ非 null。キー: `fcr_response_kw` / `s-frr` / `frr` / `rr`（[§6 リクエストパラメータ](#リクエストパラメータ定義) と同形式）|
-| `uncovered_kw` | number | kW | 能力超過等で配分できなかった電力量。`delta_kw`と同じ符号。0.0 = 完全補完。**scheduleの場合は登録時計算値（予定値）** |
-| `sku` | string | - | 応札商品SKU |
-| `duration_minutes` | integer | 分 | 継続時間（immediateのみ） |
-| `schedule_id` | string | - | VPPスケジュール識別子（scheduleのみ）。§7.2 の削除・§7.1 の一覧で使用する |
-| `start_time` | string | - | 開始時刻（scheduleのみ） |
-| `end_time` | string | - | 終了時刻（scheduleのみ） |
-| `affected_schedules` | array | - | スケジュール重複解決の影響を受けた全スケジュール一覧。`schedule_id` / `action`（`created`/`inherited`/`split`/`deleted`）/ `start_time` / `end_time` を返却（scheduleのみ、後勝ちルール適用時）|
+| `uncovered_kw` | number | kW | 能力超過等で配分できなかった電力量。`delta_kw`と同じ符号（`sku: "fcr"` では 0 以上、FCR を含む `compound` では ΔkW 部分の不足量。§6 の注意事項）。0.0 = 完全補完。**POST 時点の各メンバーの状態・応動可能量（§6 の注意事項）で試算した予定値**（実行時の値は §7.1 の一覧で確認）|
+| `sku` | string\|null | - | 応札商品SKU（市場応札を伴わない運用指令は `null`）|
+| `schedule_id` | string | - | VPPスケジュール識別子。§7.2 の削除・§7.1 の一覧で使用する。既存スケジュールと重複する場合は、今回登録された区間の ID（同一 SKU（`jepx-da` ⇄ `jepx-ttv` を含む）かつ時間帯が完全一致する場合は継承した既存 ID、それ以外は新規 ID。物理 EMS API [§9.5.1](ems-openapi-v2.md#951-スケジュール重複時の動作後勝ちルール) と同じ）。分割・削除された既存スケジュールは `affected_schedules` を参照 |
+| `start_time` | string | - | 開始時刻 |
+| `end_time` | string | - | 終了時刻 |
+| `affected_schedules` | array | - | スケジュール重複解決の影響を受けた全スケジュール一覧。`schedule_id` / `action`（`created`/`inherited`/`split`/`deleted`）/ `start_time` / `end_time` を返却（後勝ちルール適用時）|
 | `members` | array | - | 各物理 EMSへの分配結果 |
 | `timestamp` | string | - | API応答時刻（ISO 8601形式） |
 
@@ -1101,40 +1108,23 @@ uncovered_kw = 3000 - (800 + 1100 + 1100) = 0  // 完全補完
 | `ems_id` | string | - | 物理 EMS識別子 |
 | `label` | string | - | 識別用ラベル |
 | `allocation_weight` | number | - | 指令時点の分配重み（監査証跡用） |
-| `fcr_response_kw` | number\|null | kW | その物理 EMS への FCR 応動可能量配分（双方向幅、絶対値）。**`sku: "fcr"` または `sku: "compound"` で FCR を含む場合に非 null、それ以外は `null`**。`fcr_capable: false` メンバーは `null`（`skipped_incompatible`）|
-| `baseline_kw` | number | kW | 今回の指令で使用したベースライン電力値。**スキップ時も返す**（決済・計量用途のため）|
-| `delta_kw` | number\|null | kW | ベースラインからの変化量（ΔkW、連系点目標電力 = `baseline_kw + delta_kw` で派生）。正: 上げ, 負: 下げ。**FCR 以外で値あり**。**スキップ時は `null`**（指令なし）。**`pending` の場合は登録時計算値（予定値）**。`sku: "compound"` 時は複合 ΔkW 約定量の配分 |
-| `compound_breakdown` | object\|null | kW | 当該メンバーへの複合商品容量内訳（**リクエストの top-level `compound_breakdown` を `allocation_weight` で按分した結果**、参考情報）。**`sku: "compound"` でクライアント指定時のみ非 null、それ以外およびスキップ時は `null`**。キー: `fcr_response_kw` / `s-frr` / `frr` / `rr`（[ems-openapi-v2.md §7.4](ems-openapi-v2.md#74-複合商品-compound) 参照）|
-| `dispatch_status` | string | - | `dispatched`（配信済）/ `skipped_out_of_service`（停止中のためスキップ）/ `skipped_incompatible`（指令種別非対応でスキップ、FCR で `fcr_capable: false` のメンバー含む）/ `skipped_weight_zero`（`allocation_weight=0`のためスキップ）/ `skipped_baseline_missing`（schedule 実行時再評価で baseline 未指定）/ `failed`（物理 EMSへの配信失敗: 通信断・5xx・リトライ上限到達。失敗分は `uncovered_kw` に積算）/ `pending`（スケジュール登録済み・未実行、scheduleのみ） |
-| `skip_reason` | string\|null | - | `skipped_incompatible` / `failed` 時の詳細。物理 EMS API の `error_type`（`sku_not_marketable` / `dr_cooldown_active` / `baseline_not_configured` / `reverse_power_flow_forbidden` 等）または `delivery_failed` を格納。それ以外は `null` |
+| `fcr_response_kw` | number\|null | kW | その物理 EMS への FCR 応動可能量配分（双方向幅、絶対値）。**`sku: "fcr"` または `sku: "compound"` で FCR を含む場合に非 null、それ以外は `null`**。VPP が POST 時点の判定でスキップしたメンバー（`fcr_capable: false`、停止中など）は `null`。物理 EMS が拒否したメンバーと `failed` のメンバーは配分値 |
+| `baseline_kw` | number\|null | kW | リクエストの `member_baselines[]` で指定された値（consumer 単機メンバーと `multi_component` メンバーへの `negawatt-spot` の指令の物理 EMS 上の値は `/baseline` の登録値）。**スキップ時も返す**（決済・計量用途のため）。`member_baselines[]` に含まれないメンバー（省略した `out_of_service` メンバー、待機指令で含まれないメンバー）は `null` |
+| `delta_kw` | number\|null | kW | ベースラインからの変化量（ΔkW、連系点目標電力 = `baseline_kw + delta_kw` で派生）。正: 下げ（受電増・発電減）, 負: 上げ（発電増・需要減）。**FCR 以外で値あり**。**VPP の判定でスキップしたメンバーは `null`**（指令なし。物理 EMS が拒否したメンバーと `failed` のメンバーは配分値を返し、その値を `uncovered_kw` に積算）。**`pending` の場合は登録時計算値（予定値）**。`sku: "compound"` 時は複合 ΔkW 約定量の配分 |
+| `compound_breakdown` | object\|null | kW | 当該メンバーへの複合商品容量内訳（**リクエストの top-level `compound_breakdown` を `allocation_weight` で按分した結果**、参考情報）。**`sku: "compound"` でクライアント指定時のみ非 null、それ以外は `null`**。VPP が POST 時点の判定でスキップしたメンバーは `null`（物理 EMS が拒否したメンバーと `failed` のメンバーは按分値）。キー: `fcr_response_kw` / `s-frr` / `frr` / `rr`（[ems-openapi-v2.md §7.4](ems-openapi-v2.md#74-複合商品-compound) 参照）|
+| `dispatch_status` | string | - | `dispatched`（実行時刻を迎え、物理 EMS で実行対象となった。停止中のメンバーへの待機指令も含む、[§6 待機指令の配信](#待機指令の配信)）/ `skipped_out_of_service`（停止中のためスキップ）/ `skipped_incompatible`（指令種別非対応でスキップ、FCR で `fcr_capable: false` のメンバー含む）/ `skipped_weight_zero`（`allocation_weight=0`のためスキップ）/ `skipped_baseline_missing`（実行時再評価で baseline 未指定）/ `failed`（物理 EMSへの配信失敗: 通信断・5xx・リトライ上限到達、配信時点で残り 1 分未満のため登録しなかった場合、または物理 EMS が待機指令を拒否。失敗分は `uncovered_kw` に積算）/ `pending`（物理 EMS に登録済み・実行時刻前）。POST のレスポンスでは `pending` / `skipped_*` / `failed` のいずれか |
+| `skip_reason` | string\|null | - | `skipped_incompatible` / `failed` 時の詳細。物理 EMS API の `error_type`（`sku_not_marketable` / `dr_cooldown_active` / `baseline_not_configured` / `reverse_power_flow_forbidden` 等）または `delivery_failed` を格納。VPP の判定による `skipped_incompatible`（FCR で `fcr_capable: false`、下げ指令で分配できない等）とそれ以外は `null` |
 
 ### エラーレスポンス
 
 | コード | 説明 |
 |--------|------|
 | **400** | パラメータ不正（範囲外、必須項目欠落など） |
-| **400** | `delta_kw`が全体利用可能電力を超過 |
 | **404** | 指定した`vpp_id`が存在しない |
-| **503** | 分配可能メンバーなし（全員`out_of_service`または`allocation_weight=0`） |
+| **409** | `Idempotency-Key` の内容不一致（`idempotency_conflict`）|
+| **503** | 分配可能メンバーなし（POST 時点で、全員`out_of_service`または`allocation_weight=0`。FCR・FCR を含む `compound` の時は `fcr_capable: true` かつ `in_service` かつ `allocation_weight>0` のメンバーが0台。待機指令を除く） |
 
-> `type: schedule` で同一時間帯のスケジュールが既に存在する場合は**上書き**（DELETE不要）。`schedule_id` は既存のものを引き継ぐ（新IDは払い出されない）。
-
-**利用可能電力超過エラー例（400）**:
-
-```json
-{
-  "vpp_id": "f1b2c3d4e5f6789012345678901234ab",
-  "error": {
-    "code": 400,
-    "message": "Requested power exceeds total available",
-    "details": "Requested -100.0 kW exceeds total discharge available 90.0 kW across 2 members",
-    "parameter": "delta_kw",
-    "received_value": -100.0,
-    "valid_range": "-90.0 to 75.0"
-  },
-  "timestamp": "2026-04-04T10:30:00Z"
-}
-```
+> 同一時間帯のスケジュールが既に存在する場合は**上書き**（DELETE不要）。`schedule_id` は同一 SKU（`jepx-da` ⇄ `jepx-ttv` を含む）かつ時間帯が完全一致する場合のみ既存のものを引き継ぐ。それ以外は分割・新規発番の結果を `affected_schedules` で返す。
 
 **全台停止エラー（503）**:
 
@@ -1144,7 +1134,8 @@ uncovered_kw = 3000 - (800 + 1100 + 1100) = 0  // 完全補完
   "error": {
     "code": 503,
     "message": "No dispatchable members available",
-    "details": "Cannot dispatch power control. All 3 member(s) are out of service or have allocation_weight=0."
+    "details": "Cannot dispatch power control. All 3 member(s) are out of service or have allocation_weight=0.",
+    "error_type": "no_dispatchable_members"
   },
   "timestamp": "2026-04-04T10:30:00Z"
 }
@@ -1202,15 +1193,15 @@ GET /v1/vpp/{vpp_id}/control/active_power/schedules
 |--------|------|------|------|
 | `schedule_id` | string | - | VPPスケジュール識別子 |
 | `control_type` | string | - | `schedule`（固定） |
-| `delta_kw` | number\|null | kW | VPP全体への電力変化量（FCR以外）。正: 上げ, 負: 下げ。FCR 時は `null` |
+| `delta_kw` | number\|null | kW | VPP全体への電力変化量（FCR以外）。正: 下げ（受電増・発電減）, 負: 上げ（発電増・需要減）。FCR 時は `null` |
 | `fcr_response_kw` | number\|null | kW | VPP全体の FCR 応動可能量（双方向幅、絶対値）。`sku: "fcr"` または `sku: "compound"` で FCR を含む場合に非null |
 | `compound_breakdown` | object\|null | kW | VPP 全体の複合商品容量内訳（参考情報、クライアント指定時のみ非 null）。キー: `fcr_response_kw` / `s-frr` / `frr` / `rr` |
-| `sku` | string | - | 応札商品SKU |
+| `sku` | string\|null | - | 応札商品SKU（市場応札を伴わない運用指令は `null`）|
 | `start_time` | string | - | 開始時刻（ISO 8601形式） |
 | `end_time` | string | - | 終了時刻（ISO 8601形式） |
-| `created_at` | string | - | 登録時刻（ISO 8601形式） |
-| `uncovered_kw` | number | kW | 能力超過等で配分できなかった電力量。`delta_kw`と同じ符号。0.0 = 完全補完。**`pending`の場合は登録時計算値（予定値）** |
-| `members` | array | - | 各物理 EMSへの分配情報 |
+| `created_at` | string | - | 登録時刻（ISO 8601形式）。後勝ちルールで `schedule_id` を継承した場合は上書きの POST の時刻、分割で残った部分は元の値（物理 EMS API [§9.5.2](ems-openapi-v2.md#952-スケジュール取得-get-controlactive_powerschedules) と同じ）。並行時の代表のスケジュールの選定に使う |
+| `uncovered_kw` | number | kW | 能力超過等で配分できなかった電力量。`delta_kw`と同じ符号（`sku: "fcr"` では 0 以上、FCR を含む `compound` では ΔkW 部分の不足量。§6 の注意事項）。0.0 = 完全補完。実行時刻前は POST 時点の試算値（予定値）、実行時刻以降は実行時の再評価の結果（実行中は 60 秒周期の再按分で更新し、終了後は終了時点の値）。`members[].delta_kw` は POST 時点の按分値のままで、実行中の配分は `/status/details` の `members[].active_power.dispatched_delta_kw` で確認する |
+| `members` | array | - | 各物理 EMSへの分配情報。削除したメンバーは、削除の時点で、開始の 1 分以上前のスケジュールから除く（[§4.4](#44-delete-membersems_id削除)）|
 
 **members配列要素**:
 
@@ -1219,12 +1210,12 @@ GET /v1/vpp/{vpp_id}/control/active_power/schedules
 | `ems_id` | string | - | 物理 EMS識別子 |
 | `label` | string | - | 識別用ラベル |
 | `allocation_weight` | number | - | 指令時点の分配重み（監査証跡用） |
-| `fcr_response_kw` | number\|null | kW | その物理 EMS への FCR 応動可能量配分（双方向幅、絶対値）。**`sku: "fcr"` または `sku: "compound"` で FCR を含む場合に非 null、それ以外は `null`**。`fcr_capable: false` メンバーは `null`（`skipped_incompatible`）|
-| `baseline_kw` | number | kW | 今回の指令で使用したベースライン電力値。**スキップ時も返す**（決済・計量用途のため） |
-| `delta_kw` | number\|null | kW | ベースラインからの変化量（ΔkW、連系点目標電力 = `baseline_kw + delta_kw` で派生）。正: 上げ, 負: 下げ。**FCR 以外で値あり、FCR 時は `null`**。**スキップ時は `null`**（指令なし）。**`pending` の場合は登録時計算値（予定値）**。`sku: "compound"` 時は複合 ΔkW 約定量 |
-| `compound_breakdown` | object\|null | kW | 当該メンバーへの複合商品容量内訳（参考情報）。**`sku: "compound"` でクライアント指定時のみ非 null**、それ以外およびスキップ時は `null`。キー: `fcr_response_kw` / `s-frr` / `frr` / `rr`（[ems-openapi-v2.md §7.4](ems-openapi-v2.md#74-複合商品-compound) 参照）|
-| `dispatch_status` | string | - | `dispatched`（配信済）/ `skipped_out_of_service`（停止中のためスキップ）/ `skipped_incompatible`（指令種別非対応でスキップ、FCR で `fcr_capable: false` のメンバー含む）/ `skipped_weight_zero`（`allocation_weight=0`のためスキップ）/ `skipped_baseline_missing`（schedule 実行時再評価で baseline 未指定）/ `failed`（物理 EMSへの配信失敗）/ `pending`（スケジュール登録済み・未実行） |
-| `skip_reason` | string\|null | - | `skipped_incompatible` / `failed` 時の詳細（物理 EMS API の `error_type` または `delivery_failed`）。それ以外は `null` |
+| `fcr_response_kw` | number\|null | kW | その物理 EMS への FCR 応動可能量配分（双方向幅、絶対値）。**`sku: "fcr"` または `sku: "compound"` で FCR を含む場合に非 null、それ以外は `null`**。VPP が POST 時点の判定でスキップしたメンバー（`fcr_capable: false`、停止中など）は `null`。物理 EMS が拒否したメンバーと `failed` のメンバーは配分値 |
+| `baseline_kw` | number\|null | kW | リクエストの `member_baselines[]` で指定された値（consumer 単機メンバーと `multi_component` メンバーへの `negawatt-spot` の指令の物理 EMS 上の値は `/baseline` の登録値）。**スキップ時も返す**（決済・計量用途のため）。`member_baselines[]` に含まれないメンバー（省略した `out_of_service` メンバー、待機指令で含まれないメンバー）は `null` |
+| `delta_kw` | number\|null | kW | ベースラインからの変化量（ΔkW、連系点目標電力 = `baseline_kw + delta_kw` で派生）。正: 下げ（受電増・発電減）, 負: 上げ（発電増・需要減）。**FCR 以外で値あり、FCR 時は `null`**。**VPP が POST 時点の判定でスキップしたメンバーは `null`**（指令なし。物理 EMS が拒否したメンバーと `failed` のメンバーは配分値）。**`pending` の場合は登録時計算値（予定値）**。`sku: "compound"` 時は複合 ΔkW 約定量の配分 |
+| `compound_breakdown` | object\|null | kW | 当該メンバーへの複合商品容量内訳（参考情報）。**`sku: "compound"` でクライアント指定時のみ非 null**、それ以外は `null`。VPP が POST 時点の判定でスキップしたメンバーは `null`（物理 EMS が拒否したメンバーと `failed` のメンバーは按分値。POST 時点の値のまま）。キー: `fcr_response_kw` / `s-frr` / `frr` / `rr`（[ems-openapi-v2.md §7.4](ems-openapi-v2.md#74-複合商品-compound) 参照）|
+| `dispatch_status` | string | - | `dispatched`（実行時刻を迎え、物理 EMS で実行対象となった。停止中のメンバーへの待機指令も含む、[§6 待機指令の配信](#待機指令の配信)）/ `skipped_out_of_service`（停止中のためスキップ）/ `skipped_incompatible`（指令種別非対応でスキップ、FCR で `fcr_capable: false` のメンバー含む）/ `skipped_weight_zero`（`allocation_weight=0`のためスキップ）/ `skipped_baseline_missing`（実行時再評価で baseline 未指定）/ `failed`（物理 EMSへの配信失敗（残り 1 分未満のため登録しなかった場合を含む）、または物理 EMS が待機指令を拒否）/ `pending`（物理 EMS に登録済み・実行時刻前）。POST のレスポンスでは `pending` / `skipped_*` / `failed` のいずれか。一覧では、実行時刻以降は実行時の再評価の結果（停止中によるスキップなど）に更新する（実行中は 60 秒周期で更新し、終了後は終了時点の値。`uncovered_kw` と同じ）。このとき `delta_kw` / `fcr_response_kw` は POST 時点の値のまま（`null` は、VPP が POST 時点でスキップと判定したメンバーに限る）。削除したメンバーの扱いは [§4.4](#44-delete-membersems_id削除)|
+| `skip_reason` | string\|null | - | `skipped_incompatible` / `failed` 時の詳細（物理 EMS API の `error_type` または `delivery_failed`）。VPP の判定による `skipped_incompatible` とそれ以外は `null` |
 
 ---
 
@@ -1234,7 +1225,7 @@ GET /v1/vpp/{vpp_id}/control/active_power/schedules
 DELETE /v1/vpp/{vpp_id}/control/active_power/schedules?schedule_id={schedule_id}
 ```
 
-**概要**: VPPスケジュールを削除（配下の全物理 EMSに対応する個別スケジュールも連動削除）
+**概要**: VPPスケジュールを削除（配下の全物理 EMSに対応する個別スケジュールも連動削除）。実行中の指令・分割された指令の取り消しは[下記](#実行中の指令分割された指令の取り消し)を参照
 
 ### クエリパラメータ
 
@@ -1252,6 +1243,23 @@ DELETE /v1/vpp/{vpp_id}/control/active_power/schedules?schedule_id={schedule_id}
 |--------|------|
 | **404** | 指定したスケジュールIDが存在しない |
 | **409** | 実行中・開始1分前以内・完了済みスケジュールは削除不可（過去データは削除不可） |
+
+### 実行中の指令・分割された指令の取り消し
+
+DELETE で削除できるのは、開始の 1 分以上前のスケジュールだけである。実行中の指令や、後勝ちルールで分割され複数の `schedule_id` にまたがった指令をまとめて取り消すには、物理 EMS API [§9.5.3](ems-openapi-v2.md#実行中の指令分割された指令の取り消し) と同じく、**待機指令で上書き**する。
+
+- §6 の POST で、`type: "schedule"`、`sku: null`（または省略）、`delta_kw: 0`、`start_time` = 取り消しを効かせる時刻（現在時刻+1分以降、1 分単位）、`end_time` = 取り消したい時間帯の終了時刻（`start_time`+24時間まで）を指定する。`member_baselines[]` は省略できるが、待機中もベースラインを維持するメンバー（generator を含むメンバー、consumer を含む `multi_component` メンバー等）には元の指令と同じ `baseline_kw` を必ず指定する（並行する指令で値が異なる場合は、取り消しの `start_time` に実行される代表のスケジュールの値。取り消す時間帯の途中で元の指令の `member_baselines[]` が変わる場合は、変わる時刻で待機指令を分けて POST する。省略したメンバーは物理 EMS 上で `baseline_kw` 0 として扱われる。consumer 単機メンバーは `/baseline` の登録値。[§6 待機指令の配信](#待機指令の配信)）
+- 後勝ちルールにより、`start_time`〜`end_time` にかかる VPP スケジュール（分割された部分を含む）と、配下メンバーの物理 EMS 上のスケジュール（物理 EMS API に直接登録したものを含む）が上書きされる
+- `sku: null` の待機指令は、すべての SKU のスケジュールを上書きする。`end_time` より後のスケジュールはそのまま実行される
+- 開始 1 分前以内のスケジュールは DELETE できず、待機指令や SKU 単位の取り消し（`delta_kw: 0.0`。`fcr` は `fcr_response_kw: 0.0`）も現在時刻+1分以降からしか開始できないため、取り消しを POST した時刻によっては、取り消したい指令の開始直後の一部が実行されることがある（物理 EMS API [§9.5.3](ems-openapi-v2.md#実行中の指令分割された指令の取り消し) と同じ）
+- 待機指令は、停止中（`out_of_service`）や `allocation_weight: 0` のメンバーを含む全登録メンバーと、削除済みで物理 EMS 上にスケジュールが残るメンバーへ配信される（[§6 待機指令の配信](#待機指令の配信)）。全メンバーが配信対象外でも 503 にならない
+- 取り消しが反映されたかは、レスポンスの `members[].dispatch_status` で確認する（`failed` がなければ、全メンバーの物理 EMS に待機指令が登録済み）。`failed` のメンバーがある場合は、新しい `Idempotency-Key` で、`start_time` を現在時刻+1分以降（1 分単位）に更新して同じ待機指令を再送する（`end_time` は同じ。前回の待機指令とは `null` 同士の上書きになる。同じキーで再送すると、本文が同じなら前回のレスポンスが返るだけで再配信されず、`start_time` を変えた本文では 409 `idempotency_conflict` となる）
+- 24 時間を超える範囲を取り消す場合は、待機指令を複数回 POST する
+- 異なる市場応札 SKU のスケジュールが並行していて、そのうち 1 つだけを取り消す場合は、待機指令ではなく、同じ SKU（`jepx-da` / `jepx-ttv` は相互に可）で `delta_kw: 0.0`（`fcr` は `fcr_response_kw: 0.0`）を取り消したい時間帯に POST する（物理 EMS API [§9.5.3](ems-openapi-v2.md#実行中の指令分割された指令の取り消し) と同じ）。この指令は待機指令ではないため、通常の指令と同じく `member_baselines[]` が必須（元の指令と同じ値を指定する。削除済みのメンバーは含めない（含めると 400 `member_baselines_unknown_ems`））で、配信されるのは `in_service` かつ `allocation_weight>0` のメンバーだけである（配信されないメンバーの既存 VPP スケジュールも後勝ちルールで上書きされる。§6）。分配可能メンバーがない場合は 503 となるため、待機指令で取り消す。`compound` を取り消す場合は、`compound_breakdown` を省略し、`delta_kw: 0.0`（FCR を含む場合は `fcr_response_kw: 0.0` も）を指定する
+- SKU 単位の取り消し（`delta_kw: 0.0`）は、上げ指令・下げ指令の向きによるスキップ（§6）の対象外で、ほかは元の指令と同じ判定（停止中・`allocation_weight: 0`、FCR を含む場合の `fcr_capable: false`、FIT 区分の generator メンバー等はスキップ）で配信する
+- 並行する SKU の 1 つだけを取り消す方法では、次のメンバーでは、当該 SKU の実行中（開始 1 分前以内を含む）の指令が物理 EMS 上に残る: consumer 単機メンバー（物理 EMS が `delta_kw: 0.0` を `dr_reduction_below_minimum`、`fcr_response_kw: 0.0` を `invalid_parameter`、`dr_capable: false` のメンバーへの指令を `not_supported` として拒否する）、停止中・`allocation_weight: 0` のメンバー（配信されない）、削除済みで物理 EMS 上にスケジュールが残るメンバー（配信されない）。このようなメンバーがある場合は、待機指令で取り消してから、残したい SKU を登録し直す
+
+→ **[サンプル集 B.3.1（実行中の指令の取り消し）](vpp-api-v1-samples.md#b31-実行中の指令の取り消し待機指令による上書き)**、**[B.4.3（取り消し後の一覧）](vpp-api-v1-samples.md#b43-取り消し後の一覧待機指令による上書き後)**
 
 ---
 
@@ -1286,7 +1294,7 @@ POST /v1/vpp/{vpp_id}/measurements/active_power
 | `start_time` | string | 必須 | 取得開始時刻（ISO 8601形式、**過去 60 日以内**。それ以前は 404） |
 | `end_time` | string | 必須 | 取得終了時刻（ISO 8601形式）。取得期間は最大31日 |
 | `interval_seconds` | integer | 任意 | サンプリング間隔（秒）。**`1`（高頻度）/ `60` / `1800` / `3600` / `86400` の 5 値のみ**指定可（それ以外は 400 `invalid_parameter`）。省略時は 60。期間との組み合わせで時系列ポイント数が44,640以下になること。物理 EMS API [§9.7](ems-openapi-v2.md#97-瞬時電力履歴-measurementsactive_power) と同一 |
-| `ems_ids` | array | 任意 | 取得対象メンバー（物理 EMS ID）の絞り込み。省略時は全登録メンバー。複合上限（下記）の評価も指定メンバー数で行う |
+| `ems_ids` | array | 任意 | 取得対象メンバー（物理 EMS ID）の絞り込み。省略時は取得期間中に登録されていた全メンバー（削除済みのメンバーも指定できる）。複合上限（下記）の評価も指定メンバー数で行う |
 | `include_components` | boolean | 任意 | `true` 指定時、`multi_component` メンバーの `members[]` 要素に `components[]`（component 個別値）を含めて返却。デフォルト `false`（従来動作）。レスポンスサイズが component 数に比例して増加するため、`ems_ids` での絞り込み併用を推奨 |
 
 ### レスポンス例
@@ -1312,10 +1320,10 @@ POST /v1/vpp/{vpp_id}/measurements/active_power
 | `timestamp` | string | - | レコード時刻（ISO 8601形式） |
 | `current_kw` | number | kW | 配下 `in_service` メンバーの `current_kw` 稼働中合算 |
 | `baseline_kw` | number | kW | 配下 `in_service` メンバーの `baseline_kw` 稼働中合算 |
-| `delta_kw` | number\|null | kW | 配下 `in_service` メンバーの `delta_kw` 稼働中合算（FCR時は `null`）|
-| `dispatched_delta_kw` | number\|null | kW | 配下 `in_service` メンバーの `dispatched_delta_kw` 合算（`null` は除外、全 `null` なら本フィールドも `null`、FCR 時 / `duration_minutes` 終了後は `null`）|
-| `fcr_response_kw` | number\|null | kW | 配下 `fcr_capable: true` メンバーの `fcr_response_kw` 合算（`active_sku: "fcr"` または `active_sku: "compound"` で FCR を含む時のみ非null）|
-| `compound_breakdown` | object\|null | kW | VPP レベルの複合商品容量内訳（メンバーの `compound_breakdown` 合算、`active_sku: "compound"` 時のみ非null、参考情報）|
+| `delta_kw` | number\|null | kW | 配下 `in_service` メンバーの `delta_kw` 稼働中合算（`null` は除外）|
+| `dispatched_delta_kw` | number\|null | kW | 配下 `in_service` メンバーの `dispatched_delta_kw` 合算（`null` は除外、全 `null` なら本フィールドも `null`、FCR のみ実行中 / 実行中のスケジュールがない時は `null`）。各メンバーの値は、異なる市場応札 SKU の並行時は合計、待機指令の実行中は `0` |
+| `fcr_response_kw` | number\|null | kW | 配下 `in_service` メンバーの `fcr_response_kw` 合算（`null` は除外。全稼働中メンバーが `null` なら `null`。いずれかの稼働中メンバーで FCR を含む指令の実行中は `active_sku` によらず非null）|
+| `compound_breakdown` | object\|null | kW | VPP レベルの複合商品容量内訳（メンバーの `compound_breakdown` 合算、いずれかのメンバーで `compound` の指令の実行中のみ非null（`active_sku` によらない）、参考情報）|
 | `active_sku` | string\|null | - | VPP レベル応動 SKU（全 `in_service` メンバーで一致時のみ当該値、不一致時は `"mixed"`、非応動時 `null`、**複合応動中は `"compound"`**）|
 | `members` | array | - | メンバー別データ（`actual_frequency` 等の系統状態フィールドはメンバー側のみ）|
 
@@ -1328,13 +1336,13 @@ POST /v1/vpp/{vpp_id}/measurements/active_power
 | `ems_id` | string | - | ✓ | ✓ | ✓ | ✓ | 物理 EMS識別子 |
 | `current_kw` | number | kW | ✓ | ✓ | ✓ | ✓ | **連系点絶対電力**（実測、受電+/送電-）。物理 EMS API の `current_kw` と同義 |
 | `baseline_kw` | number | kW | ✓ | ✓ | ✓ | ✓ | ベースライン電力値（存在しない場合は0.0として扱う）|
-| `delta_kw` | number\|null | kW | ✓ | ✓ | ✓ | ✓ | **実測差分** = `current_kw - baseline_kw`。FCR時は `null`。物理 EMS API [§4.2](ems-openapi-v2.md#42-電力フィールドの関係式) の `delta_kw` と同義 |
-| `dispatched_delta_kw` | number\|null | kW | ✓ | ✓ | ✓ | ✓ | **その時点で配信されていた指令Δ電力**（時系列達成度分析用）。指令未配信時刻・FCR時は `null`。`delta_kw / dispatched_delta_kw` で時系列達成度を算出可能。物理 EMS API [§9.7](ems-openapi-v2.md#97-瞬時電力履歴-measurementsactive_power) と同値 |
-| `fcr_response_kw` | number\|null | kW | △ | △ | △ | △ | FCR 応動可能量（双方向幅、絶対値）。`active_sku: "fcr"` または `active_sku: "compound"` で FCR を含む場合に非null、`/specifications.fcr_capable: true` のみ意味を持つ |
-| `compound_breakdown` | object\|null | kW | △ | △ | △ | △ | その時点で当該メンバーに配信されていた複合商品容量内訳（参考情報、登録時にクライアント指定があった場合のみ）。キー: `fcr_response_kw` / `s-frr` / `frr` / `rr`。`active_sku: "compound"` 時のみ非 null（[ems-openapi-v2.md §7.4](ems-openapi-v2.md#74-複合商品-compound) 参照）|
+| `delta_kw` | number\|null | kW | ✓ | ✓ | ✓ | ✓ | **実測差分** = `current_kw - baseline_kw`（FCR 応動中も値を返す。計測欠損時は `null`）。物理 EMS API [§4.2](ems-openapi-v2.md#42-電力フィールドの関係式) の `delta_kw` と同義 |
+| `dispatched_delta_kw` | number\|null | kW | ✓ | ✓ | ✓ | ✓ | **その時点で実行中のスケジュールから配信されていた指令Δ電力**（時系列達成度分析用）。実行中のスケジュールがない時刻・FCR のみ実行中は `null`、異なる市場応札 SKU の並行時は合計、待機指令の実行中は `0`、`status: 9`（out of service）の間は、待機指令の実行中でも `null`。`delta_kw / dispatched_delta_kw` で時系列達成度を算出可能。物理 EMS API [§9.7](ems-openapi-v2.md#97-瞬時電力履歴-measurementsactive_power) と同値 |
+| `fcr_response_kw` | number\|null | kW | △ | △ | △ | △ | FCR 応動可能量（双方向幅、絶対値）。FCR を含む指令の実行中に非null（並行時は合計。`status: 9` の間は `null`。物理 EMS API [§9.2.2](ems-openapi-v2.md#922-statusdetails-詳細)）、`/specifications.fcr_capable: true` のみ意味を持つ |
+| `compound_breakdown` | object\|null | kW | △ | △ | △ | △ | その時点で当該メンバーに配信されていた複合商品容量内訳（参考情報、登録時にクライアント指定があった場合のみ）。キー: `fcr_response_kw` / `s-frr` / `frr` / `rr`。`compound` の指令の実行中のみ非 null（並行時は `active_sku` によらない。[ems-openapi-v2.md §7.4](ems-openapi-v2.md#74-複合商品-compound) 参照）|
 | `output_control_limit` | integer\|null | % | ✓ | ✓ | – | ✓ | 出力制御上限。consumer は `null` |
 | `soc` | number\|null | % | ✓ | – | – | – | 現在 SOC（`multi_component` サイトレベルでは集約値を返さず、必要なら `include_components: true` で battery component の `soc` を取得）|
-| `active_sku` | string\|null | - | ✓ | ✓ | ✓ | ✓ | 応動中SKU。非応動時 `null`、**複合応動中は `"compound"`** |
+| `active_sku` | string\|null | - | ✓ | ✓ | ✓ | ✓ | 応動中SKU。非応動時・`status: 9` の間は `null`、**複合応動中は `"compound"`**。並行時は代表のスケジュールの SKU（物理 EMS API [§7.2](ems-openapi-v2.md#72-sku-フィールドの命名規則)）|
 | `dr_active` | integer\|null | - | – | – | ✓ | △ | DR削減モード実行状態（0/1）。`multi_component`: consumer component を含む場合のみ意味を持つ |
 | `dr_target_reduction_kw` | number\|null | kW | – | – | △ | △ | DR指令削減量。非応動時 `null`、`multi_component`: 同上 |
 | `dr_actual_reduction_kw` | number\|null | kW | – | – | △ | △ | DR実履行量 = `baseline_kw - current_kw`。非応動時 `null`、`multi_component`: 同上 |
@@ -1408,7 +1416,7 @@ POST /v1/vpp/{vpp_id}/measurements/energy
 | `start_time` | string | 必須 | 取得開始時刻（ISO 8601形式、**過去 12 か月（365 日）以内**。それ以前は 404） |
 | `end_time` | string | 必須 | 取得終了時刻（ISO 8601形式）。取得期間は最大31日。`start_time` から **最小 60 秒以降** |
 | `interval_seconds` | integer | 任意 | 集計粒度（秒）。**`1800`（30 分コマ）/ `3600`（1 時間）/ `86400`（日次）の 3 値のみ**指定可（それ以外は 400 `invalid_parameter`）。**省略時は期間全体を 1 レコードとして返却**。レスポンスは指定有無によらず常に `data[]` 形式（[後述](#レスポンス構造data-統一)）。物理 EMS API [§9.8 レスポンス構造](ems-openapi-v2.md#レスポンス構造data-統一) と同一の区切り方（`start_time` 起点、最終レコードは `end_time` 打ち切り。精算コマ突合時は 30 分境界起点を推奨）|
-| `ems_ids` | array | 任意 | 取得対象メンバー（物理 EMS ID）の絞り込み。省略時は全登録メンバー。複合上限（下記）の評価も指定メンバー数で行う（§8.1 と同仕様）|
+| `ems_ids` | array | 任意 | 取得対象メンバー（物理 EMS ID）の絞り込み。省略時は取得期間中に登録されていた全メンバー（削除済みのメンバーも指定できる）。複合上限（下記）の評価も指定メンバー数で行う（§8.1 と同仕様）|
 | `include_components` | boolean | 任意 | `true` 指定時、`multi_component` メンバーの `members[]` 要素に `components[]`（経路追跡フィールドを含む component 個別値）を含めて返却。デフォルト `false`（従来動作）|
 
 ### レスポンス例
@@ -1466,23 +1474,24 @@ POST /v1/vpp/{vpp_id}/measurements/energy
     {
       "start_time": "2026-04-01T00:00:00Z",
       "end_time": "2026-04-01T00:30:00Z",
-      "import_kwh": 25.0,
+      "import_kwh": 12.0,
       "export_kwh": 60.5,
       "curtailed_kwh": 0.0,
       "imbalance_kwh": -1.2,
       "members": [
         {
           "ems_id": "a1b2c3d4e5f6789012345678901234ab",
-          "import_kwh": 25.0,
+          "import_kwh": 12.0,
           "export_kwh": 0.0
         },
         {
           "ems_id": "e5f6789012345678901234abcdef0123",
           "import_kwh": 0.0,
           "export_kwh": 60.5,
-          "baseline_kwh": -61.0,
+          "baseline_kwh": 61.7,
           "fip_export_kwh": 60.5,
           "curtailed_kwh": 0.0,
+          "manual_curtailed_kwh": 0.0,
           "imbalance_kwh": -1.2
         }
       ]
@@ -1490,23 +1499,24 @@ POST /v1/vpp/{vpp_id}/measurements/energy
     {
       "start_time": "2026-04-01T00:30:00Z",
       "end_time": "2026-04-01T01:00:00Z",
-      "import_kwh": 18.5,
+      "import_kwh": 10.5,
       "export_kwh": 72.0,
       "curtailed_kwh": 0.0,
       "imbalance_kwh": 0.8,
       "members": [
         {
           "ems_id": "a1b2c3d4e5f6789012345678901234ab",
-          "import_kwh": 18.5,
+          "import_kwh": 10.5,
           "export_kwh": 0.0
         },
         {
           "ems_id": "e5f6789012345678901234abcdef0123",
           "import_kwh": 0.0,
           "export_kwh": 72.0,
-          "baseline_kwh": -71.5,
+          "baseline_kwh": 71.2,
           "fip_export_kwh": 72.0,
           "curtailed_kwh": 0.0,
+          "manual_curtailed_kwh": 0.0,
           "imbalance_kwh": 0.8
         }
       ]
@@ -1541,7 +1551,7 @@ POST /v1/vpp/{vpp_id}/measurements/energy
 | `dr_dispatched_count` | integer | - | VPP全体の DR 発動回数（メンバー別の和ではなく、**VPP指令の発動回数**）|
 | `dr_total_dispatched_minutes` | integer | 分 | 全メンバーの DR 発動合計時間の合計（consumer / consumer component を含む `multi_component` のみ加算。複数メンバー同時応動時はそれぞれ加算）|
 | `curtailed_kwh` | number | kWh | 全メンバーの出力制御抑制量合計（generator / generator component を含む `multi_component` のみ加算）|
-| `imbalance_kwh` | number | kWh | 計画値同時同量のVPP全体インバランス（FIP / non_subsidized メンバーのみ加算）|
+| `imbalance_kwh` | number | kWh | 計画値同時同量のVPP全体インバランス（`imbalance_kwh` を返すメンバー（`balancing_responsible: true` の generator / `multi_component` メンバー）のみ加算）|
 
 **members 配列要素**:
 
@@ -1554,11 +1564,11 @@ POST /v1/vpp/{vpp_id}/measurements/energy
 | `ems_id` | string | - | ✓ | ✓ | ✓ | ✓ | 物理 EMS識別子 |
 | `import_kwh` | number | kWh | ✓ | ✓ | ✓ | ✓ | 連系点での受電累積 |
 | `export_kwh` | number | kWh | ✓ | ✓ | ✓ | ✓ | 連系点での送電累積 |
-| `baseline_kwh` | number | kWh | – | ✓ | ✓ | ✓ | 期間内ベースライン累積（精算用、未設定なら 0）|
+| `baseline_kwh` | number | kWh | – | ✓ | ✓ | ✓ | 期間内ベースライン累積（精算用、未設定なら 0）。consumer は CBL の積分、generator 単機は計画発電量の積分で正値、`multi_component` はサイトの `baseline_kw` の符号付きの積分（物理 EMS API §9.8）|
 | `self_consumed_kwh` | number | kWh | – | – | – | ✓ | 自家消費量（PV 由来 + battery 由来）|
 | `grid_to_load_kwh` | number | kWh | – | – | ✓ | △ | 系統 → サイト内負荷への直接供給量（`import_kwh` − battery の系統由来充電量）。`multi_component`: consumer component を含む場合のみ |
 | `consumption_kwh` | number | kWh | – | – | ✓ | △ | サイト内負荷の消費量（= `grid_to_load_kwh` + `self_consumed_kwh`）。`multi_component`: consumer component を含む場合のみ |
-| `imbalance_kwh` | number | kWh | – | △ | – | △ | 計画値同時同量のインバランス（generator: `/specifications.balancing_responsible: true` のみ。`multi_component`: FIP / non_subsidized サイトのみ）|
+| `imbalance_kwh` | number | kWh | – | △ | – | △ | 計画値同時同量のインバランス（generator: `/specifications.balancing_responsible: true` のみ。`multi_component`: `site_capability.balancing_responsible: true` のサイトのみ。物理 EMS API と同じ）|
 | `fit_export_kwh` | number | kWh | – | △ | – | △ | FIT 対象の送電量（FIT 区分の generator / FIT 区分 generator component を含むサイトのみ。サイトレベル値、物理 EMS API §9.8 と同一定義）|
 | `fip_export_kwh` | number | kWh | – | △ | – | △ | FIP 対象の送電量（FIP 区分の generator / FIP 区分 generator component を含むサイトのみ。generator → 連系点直接送電分。battery 経由送電と合わせた FIP 精算の内訳が必要な場合は `include_components: true` で経路追跡フィールドを取得）|
 | `non_subsidized_export_kwh` | number | kWh | – | △ | – | △ | 助成なしの送電量（non_subsidized 区分の generator / 同区分 generator component を含むサイトのみ）|
@@ -1566,8 +1576,8 @@ POST /v1/vpp/{vpp_id}/measurements/energy
 | `fit_curtailed_kwh` | number | kWh | – | △ | – | △ | FIT 制度抑制量（FIT 区分の generator / FIT 区分 generator component を含むサイトのみ）|
 | `non_firm_curtailed_kwh` | number | kWh | – | △ | – | △ | ノンファーム抑制量（`site_capability.non_firm_connection: true` のサイトのみ）|
 | `manual_curtailed_kwh` | number | kWh | – | ✓ | – | △ | EMS運用担当による手動制御の抑制量。`multi_component`: generator component を含む場合のみ |
-| `dr_delivered_kwh` | number | kWh | – | – | ✓ | △ | DR 履行量。`multi_component`: consumer component を含む場合のみ |
-| `components` | array | - | – | – | – | △ | **`include_components: true` 指定時のみ**返却。各要素は物理 EMS API [§9.8](ems-openapi-v2.md#98-電力量履歴-measurementsenergy) の `components[]` と同一定義（`component_id` / `component_type` + kWh 系フィールドサブセット + battery の経路追跡フィールド `from_generator_kwh` / `from_grid_kwh` / `to_grid_kwh` / `to_load_kwh` + generator の `to_battery_kwh` / `to_load_kwh` / 助成区分別送電量）|
+| `dr_delivered_kwh` | number | kWh | – | – | ✓ | △ | DR 履行量（物理 EMS API と同じく連系点で評価）。`multi_component`: consumer component を含む場合のみ（battery の放電による負荷補填で受電が減った分を含む）|
+| `components` | array | - | – | – | – | △ | **`include_components: true` 指定時のみ**返却。各要素は物理 EMS API [§9.8](ems-openapi-v2.md#98-電力量履歴-measurementsenergy) の `components[]` と同一定義（`component_id` / `component_type` + kWh 系フィールドサブセット + battery の経路追跡フィールド `from_generator_kwh` / `from_grid_kwh` / `to_grid_kwh` / `to_load_kwh` + generator の `to_battery_kwh` / `to_load_kwh` / 助成区分別送電量。consumer component の `dr_delivered_kwh`・`baseline_kwh` は返さず、メンバーの値として返す）|
 
 > **静的属性は本 API で返却しない**: `resource_type` / `label` 等のメンバー登録情報や `/specifications` 由来の静的属性（`site_capability` / `site_constraints` / `components[]` 仕様）は履歴レスポンスには含めない（精算期間ごとに同じ値を繰り返さないため）。クライアントは VPP `/members` または物理 EMS API [`/specifications`](ems-openapi-v2.md#93-仕様情報-specifications) で取得・キャッシュし、`ems_id` で突合する運用前提。
 
@@ -1594,7 +1604,7 @@ POST /v1/vpp/{vpp_id}/measurements/energy
 
 ## 9. エラーコード体系
 
-> `type: schedule` で同一時間帯のスケジュールが既に存在する場合は**上書き**（200 OK。エラーにならない）。`schedule_id` は既存のものを引き継ぐ（§6）
+> 同一時間帯のスケジュールが既に存在する場合は**上書き**（200 OK。エラーにならない）。`schedule_id` は同一 SKU（`jepx-da` ⇄ `jepx-ttv` を含む）かつ時間帯が完全一致する場合のみ既存のものを引き継ぐ（それ以外は `affected_schedules` 参照、§6）
 
 > **VPP / 物理 EMS の error_type 統一**: VPP API の error_type は物理 EMS API ([EMS §11](ems-openapi-v2.md#11-エラーコード体系)) と完全に同じ名前を使用する（例: `delta_kw_required` / `fcr_response_kw_required` / `compound_breakdown_max_mismatch` 等）。**呼び出した URL の `/v1/vpp/...` か `/v2/ems/...` でコンテキストを判別**すること（VPP 由来エラーは VPP リクエストパラメータに対する違反、EMS 由来エラーは個別 EMS への配信時違反）。クライアントは両 API のエラーハンドラを共通化できる。
 
@@ -1602,7 +1612,7 @@ POST /v1/vpp/{vpp_id}/measurements/energy
 
 | コード | 説明 | 対象API | error_type |
 |--------|------|---------|-----------|
-| **400** | パラメータ不正（形式・範囲・バリデーション） | 4.2, 4.3, 6, 7.1, 8.1, 8.2 | `invalid_parameter` |
+| **400** | パラメータ不正（形式・範囲・バリデーション。例: `type: "immediate"`・`duration_minutes` の指定、`start_time` / `end_time` の範囲外・秒以下が 0 でない時刻） | 4.2, 4.3, 6, 7.1, 8.1, 8.2 | `invalid_parameter` |
 | **400** | 登録上限（100台）を超過 | 4.2 | `member_limit_exceeded` |
 | **410** | 取得期間が31日を超過 | 8.1, 8.2 | `period_too_long` |
 | **410** | 時系列ポイント数が44,640を超過、または複合上限（ポイント数 × 取得対象メンバー数 > 446,400）を超過 | 8.1 | `data_points_exceeded` |
@@ -1614,7 +1624,7 @@ POST /v1/vpp/{vpp_id}/measurements/energy
 | **400** | `sku != "fcr"` かつ `sku != "compound"` で `fcr_response_kw` 指定 | 6 | `fcr_response_kw_not_allowed` |
 | **400** | `fcr_response_kw < 0` | 6 | `fcr_response_kw_must_be_positive` |
 | **400** | `sku != "compound"` で `compound_breakdown` 指定 | 6 | `compound_breakdown_not_allowed` |
-| **400** | `compound_breakdown` の最大値（絶対値）が `\|delta_kw\|` と不一致 | 6 | `compound_breakdown_max_mismatch` |
+| **400** | `compound_breakdown` の `s-frr` / `frr` / `rr` の最大値（絶対値）が `\|delta_kw\|` と不一致 | 6 | `compound_breakdown_max_mismatch` |
 | **400** | `compound_breakdown` のいずれかの値の絶対値が `\|delta_kw\|` を超過 | 6 | `compound_breakdown_value_exceeds_total` |
 | **400** | `compound_breakdown` のキーが `fcr_response_kw` / `s-frr` / `frr` / `rr` 以外、またはキー数 < 2 | 6 | `compound_breakdown_invalid_key` |
 | **400** | `compound_breakdown.fcr_response_kw` が負値、または `compound_breakdown.{s-frr, frr, rr}` の符号が `delta_kw` と不一致 | 6 | `compound_breakdown_sign_mismatch` |
@@ -1623,11 +1633,11 @@ POST /v1/vpp/{vpp_id}/measurements/energy
 | **400** | 指定した `ems_id` の物理 EMSが存在しない（VPP登録時） | 4.2 | `ems_not_found` |
 | **400** | `resource_type` の値不正 | 4.2 | `invalid_resource_type` |
 | **400** | `resource_type` が物理 EMSの `components` 構成と不一致 | 4.2 | `resource_type_mismatch` |
-| **400** | `member_baselines` 未指定または空配列 | 6 | `member_baselines_required` |
-| **400** | `member_baselines[]` に `in_service` メンバーの一部が欠落 | 6 | `member_baselines_incomplete` |
+| **400** | `member_baselines` 未指定または空配列（待機指令を除く）| 6 | `member_baselines_required` |
+| **400** | `member_baselines[]` に `in_service` メンバーの一部が欠落（待機指令を除く）| 6 | `member_baselines_incomplete` |
 | **400** | `member_baselines[]` に同一 `ems_id` が重複 | 6 | `member_baselines_duplicate` |
-| **400** | `member_baselines[].ems_id` がVPPに未登録 | 6 | `member_baselines_unknown_ems` |
-| **400** | VPP リクエストの按分・interval splitting 結果、いずれかのメンバーで生存ピース < 1 分が発生 | 6 | `schedule_split_too_narrow`（物理 EMS [§9.5.1](ems-openapi-v2.md#951-スケジュール重複時の動作後勝ちルール) 参照）|
+| **400** | `member_baselines[].ems_id` がVPPに未登録（待機指令で、削除済みで物理 EMS 上にスケジュール（実行中・開始 1 分前以内）が残るメンバーを除く）| 6 | `member_baselines_unknown_ems` |
+| **400** | VPP リクエストの按分・interval splitting 結果、いずれかのメンバーで生存ピース < 1 分が発生（時刻は 1 分単位のため通常は発生しない）| 6 | `schedule_split_too_narrow`（物理 EMS [§9.5.1](ems-openapi-v2.md#951-スケジュール重複時の動作後勝ちルール) 参照）|
 | **401** | 認証失敗（Refresh Token 不正、JWT 不正） | 全般 | `authentication_error` |
 | **403** | アクセス権限不足（VPP IDへのアクセス権なし） | 全般 | `permission_denied` |
 | **404** | VPP IDが存在しない | 全般 | `vpp_not_found` |
@@ -1635,12 +1645,12 @@ POST /v1/vpp/{vpp_id}/measurements/energy
 | **404** | 指定したスケジュールIDが存在しない | 7.2 | `schedule_not_found` |
 | **404** | 指定 `start_time` 以前のデータが保管期間外で存在しない | 8.1, 8.2 | `data_not_available` |
 | **409** | 既登録EMS（同一 `ems_id` 重複登録） | 4.2 | `ems_already_registered` |
-| **409** | 他のVPPに登録済みの `ems_id` を指定 | 4.2 | `ems_registered_to_other_vpp` |
+| **409** | 他のVPPに登録済みの `ems_id` を指定（他の VPP から削除後、削除元の VPP が物理 EMS 上に残したスケジュールが完了していない場合を含む） | 4.2 | `ems_registered_to_other_vpp` |
 | **409** | 実行中・開始1分前以内・完了済みスケジュールは削除不可 | 7.2 | `schedule_not_deletable` |
 | **409** | `Idempotency-Key` 内容不一致（同一キー＋異なるリクエスト本文）| 6 | `idempotency_conflict` |
 | **429** | レートリミット超過（参照系 1000回 / 制御系 200回 / 時間） | 全般 | `rate_limit_exceeded` |
 | **498** | Access Token 期限切れ | 全般（/auth/refresh 除く） | `token_expired` |
-| **503** | 分配可能メンバーなし（全員`out_of_service`または`allocation_weight=0`、FCR時は `fcr_capable: true` メンバーが0台） | 6 | `no_dispatchable_members` |
+| **503** | 分配可能メンバーなし（POST 時点で、全員`out_of_service`または`allocation_weight=0`。FCR・FCR を含む `compound` の時は `fcr_capable: true` かつ `in_service` かつ `allocation_weight>0` のメンバーが0台。待機指令を除く） | 6 | `no_dispatchable_members` |
 
 ### エラーオブジェクト共通項目
 
@@ -1663,6 +1673,7 @@ POST /v1/vpp/{vpp_id}/measurements/energy
 |--------|------|:---------:|------|
 | `ems_id` | string | 400, 404, 409（メンバー系）| 対象物理 EMS識別子 |
 | `schedule_id` | string | 404, 409（スケジュール系）| 対象スケジュール識別子 |
+| `start_time` / `end_time` / `current_time` | string | 409（`schedule_not_deletable`）| 対象スケジュールの開始・終了時刻と、判定に用いたサーバー時刻 |
 | `idempotency_key` | string | 409（冪等性競合）| 競合した冪等性キー |
 | `expires_at` | string | 401, 498 | トークン有効期限 |
 | `limit` | integer | 429 | レートリミット上限値（参照系 1000 / 制御系 200）|
@@ -1701,11 +1712,11 @@ POST /v1/vpp/{vpp_id}/measurements/energy
 
 | パラメータ | 最小値 | 最大値 | 単位 | 備考 |
 |-----------|-------|-------|------|------|
-| `delta_kw` | -999999.9 | 999999.9 | kW | `type: immediate` では配下 EMS 合計の利用可能電力以内（超過時 400）。`type: schedule` では登録時チェックなし（実行時にクリップし `uncovered_kw` に積算）。**小数第 1 位まで指定可** |
-| `fcr_response_kw` | 0 | 999999.9 | kW | 双方向幅、絶対値・正値。配下 `fcr_capable: true` メンバー合計の応動可能量を超過した分はクリップされ `uncovered_kw`（正値）に積算（`fcr_capable: true` メンバーが 0 台の場合のみ 503）。**小数第 1 位まで指定可** |
-| `compound_breakdown` | - | - | - | 任意（参考情報、`sku: "compound"` 時のみ）。オブジェクト、キーは `fcr_response_kw` / `s-frr` / `frr` / `rr` の 2 つ以上の組み合わせ。`fcr_response_kw` は正値、その他は `delta_kw` 同符号、最大値（絶対値） = `\|delta_kw\|`（内数ロジック）|
-| `duration_minutes` | 1 | 1440 | 分 | 即座指示の継続時間 |
-| `member_baselines[].baseline_kw` | -999999.9 | 999999.9 | kW | **指令時必須**（全 `in_service` メンバー分）。`consumer` は物理 EMS `/baseline` の該当 30 分スロット値、`generator` / `battery` はアグリの運転計画値。**小数第 1 位まで指定可** |
+| `delta_kw` | -999999.9 | 999999.9 | kW | 配下 EMS 合計の利用可能電力は登録時にチェックしない（応動可能量を超える分は余裕のあるメンバーへ再按分し、最終残余を `uncovered_kw` に積算。§6）。**小数第 1 位まで指定可** |
+| `fcr_response_kw` | 0 | 999999.9 | kW | 双方向幅、絶対値（0.0 は取り消し用）。配下 `fcr_capable: true` メンバー合計の応動可能量を超過した分はクリップされ、`sku: "fcr"` では `uncovered_kw`（正値）に積算（FCR を含む `compound` の `uncovered_kw` は ΔkW 部分の不足量、§6。分配できる `fcr_capable: true` メンバーが 0 台の場合は 503、§6）。**小数第 1 位まで指定可** |
+| `compound_breakdown` | - | - | - | 任意（参考情報、`sku: "compound"` 時のみ）。オブジェクト、キーは `fcr_response_kw` / `s-frr` / `frr` / `rr` の 2 つ以上の組み合わせ。`fcr_response_kw` は 0 以上、その他は `delta_kw` 同符号、`s-frr` / `frr` / `rr` の最大値（絶対値） = `\|delta_kw\|`（内数ロジック。`fcr_response_kw` は含めない）|
+| `start_time` / `end_time` | - | - | - | `start_time` は現在時刻+1分〜+90日、`end_time` は `start_time`+1分〜+24時間。1 分単位 |
+| `member_baselines[].baseline_kw` | -999999.9 | 999999.9 | kW | **指令時必須**（全 `in_service` メンバー分。待機指令を除く）。`consumer` 単機メンバーは物理 EMS `/baseline` の開始時刻を含む 30 分スロット値（物理 EMS では使われず、各スロットの `/baseline` 登録値が使われる。`multi_component` メンバーへの `negawatt-spot` の指令も同様）、`generator` / `battery` はアグリの運転計画値。**小数第 1 位まで指定可** |
 
 ### 瞬時電力履歴パラメータ（§8.1）
 
@@ -1863,9 +1874,72 @@ sequenceDiagram
 
 ## 12. 変更履歴
 
-> **互換性方針**: クライアント実装は常に最新版（現行 **v1.4**）ベースで開発すること。物理 EMS API **v2.2** と一体で運用する前提。
+> **互換性方針**: クライアント実装は常に最新版（現行 **v1.5**）ベースで開発すること。物理 EMS API **v2.3** と一体で運用する前提。
 
-> **物理 EMS API との改版タイミング**: v1.1〜v1.3 は物理 EMS API と同時改版してきましたが、**VPP API 側のみで完結する変更は VPP API 単独で改版**します（v1.4 がこれに該当）。
+> **物理 EMS API との改版タイミング**: 両 API にまたがる変更は同時改版し（v1.2・v1.3・v1.5）、**VPP API 側のみで完結する変更は VPP API 単独で改版**します（v1.4 がこれに該当）。v1.5 は物理 EMS API v2.3 と同時改版です。
+
+### v1.5 (2026-11-23) — 正式版
+
+`type: "immediate"`（即座指示）の廃止（物理 EMS API v2.3 と同時改版、**VPP v1.5 ↔ 物理 EMS v2.3**）。有効電力指令を schedule に一本化します。あわせて、実行中の指令の取り消し方法を明記し、記載の誤り・不整合・不明確な点を修正します。物理 EMS API v2.3 で `component_id` 指定の指令が廃止されたこと、`components.length ≥ 2` のサイトの `negawatt-spot` で battery による負荷補填が可能になり DR 履行量を連系点で評価するようになったこと（いずれも非互換）に合わせ、`multi_component` メンバーの記載を更新します。**上げ指令・下げ指令の呼び方を需給調整市場の定義に合わせて変更しました（`delta_kw` の負が上げ指令、正が下げ指令。v1.4 とは呼び方が逆になるが、`delta_kw` の符号の意味は変わらない）**。経緯は物理 EMS API [§12 v2.3](ems-openapi-v2.md#v23-2026-11-23) を参照。
+
+明確化のうち、待機指令の配信（#10）、メンバー削除後の扱い（#29 / #34）、generator・FIT・変動電源などへの配分とスキップ（#30 / #33 / #38）、能力超過の再按分（#35）、FCR・FCR を含む `compound` の按分・能力上限・503（#28 / #37 / #40）、`compound_breakdown` の内数チェック（#39）は、v1.4 の記載と比べて配分結果やエラー条件が変わる場合があります。generator 単機メンバーの `baseline_kwh` の符号の変更（#44）、`dispatched_delta_kw` の定義（#7）、top-level の `fcr_response_kw` の非 null 条件と合算（#43）、§8.1 の `delta_kw` と `multi_component` の `imbalance_kwh` の返却条件（#45）、OpenAPI YAML のスキーマの変更（#8 / #24 / #26 / #27）は、v1.4 に準拠したクライアントの一部のリクエストやレスポンスの解析に影響する場合があります。指令終了後の動作の変更（#6、物理 EMS API v2.3 に追随）は、指令終了後のリソースの運転に影響します。
+
+#### 非互換変更（v1.4 → v1.5）
+
+| # | 変更 | 影響 |
+|---|------|------|
+| 1 | §6 / OpenAPI YAML: `type: "immediate"`（即座指示）と `duration_minutes` を**廃止**。指定時は 400 `invalid_parameter`。`type` は `"schedule"` のみ、`start_time` / `end_time` は常に必須。レスポンスの `control_type` は `"schedule"` 固定、`duration_minutes` は返却しない。immediate のみに適用していた `delta_kw` の容量超過チェック（400）も廃止（合計利用可能電力は登録時にチェックしない）| **クライアント修正必要**（immediate を使用していた場合は schedule へ移行）|
+| 2 | §3 / §6 / §9 / §10 / README / 付録 B.3 / B.7.1: API 一覧・パラメータ定義・レスポンス項目・エラーコード・パラメータ範囲を更新。§6 エラーレスポンスの容量超過（400）の行とエラー例を削除。付録 B.3 の即座指示サンプルを削除し、廃止の注記を追加。付録 B.7.1 の容量超過の例を別のパラメータ範囲外の例に差し替え | 追随 |
+| 3 | §6: `multi_component` メンバーへの配信を物理 EMS API のサイトレベル制御（サイト全体の `delta_kw` / `fcr_response_kw`）と明記。物理 EMS API v2.3 で `component_id` 指定の指令が廃止されたため、「component 個別指令は物理 EMS API を直接呼び出す」の記載を削除 | **クライアント確認必要**（メンバーの物理 EMS API に `component_id` 指定の指令を直接登録していた場合）|
+| 4 | §1.2 / §4.1 / §5 / §6 / §6.1 / §7.1 / §8.2 / §10 / OpenAPI YAML: 物理 EMS API v2.3 の非互換変更（`components.length ≥ 2` のサイトへの `negawatt-spot` の指令を battery（放電による負荷補填）にも配分し、DR 履行量を連系点で評価する）に追随。`multi_component` メンバーへの `negawatt-spot` の指令では `member_baselines[].baseline_kw` が使われず、物理 EMS `/baseline` の登録値（連系点の受電の基準値）が使われること、`dr_delivered_kwh` は連系点で評価した値であること、電力量履歴の `components[]` の consumer component には `dr_delivered_kwh`・`baseline_kwh` を返さないことを明記。この指令の削減の上限は物理 EMS の中で決まり、VPP の `uncovered_kw` に反映しないことを明記 | **クライアント確認必要**（`multi_component` メンバーで DR を行う場合は、物理 EMS API `/baseline` に連系点の受電の基準値を登録する）|
+
+#### 明確化
+
+| # | 変更 |
+|---|------|
+| 5 | §6 / §7.2 / OpenAPI YAML / 付録 B.3.1 / B.4.2 / B.4.3: 実行中の指令・分割された指令の取り消し方法を追記（§6・§7.2 の DELETE の概要・OpenAPI YAML から参照）。待機指令（`sku: null`、`delta_kw: 0.0`）を、取り消したい時間帯の終了時刻まで後勝ちで上書きする。待機中もベースラインを維持するメンバー（generator、consumer を含む `multi_component` など）には、`member_baselines[]` に元の指令と同じ値を必ず指定する（並行する指令で値が異なる場合は、取り消しの `start_time` に実行される代表のスケジュールの値。取り消す時間帯の途中で変わる場合は待機指令を分けて POST する。含まれないメンバーは物理 EMS 上で `baseline_kw` 0。consumer 単機メンバーは `/baseline` の登録値）。取り消しの反映はレスポンスの `members[].dispatch_status` で確認し、`failed` のメンバーがあれば新しい `Idempotency-Key` で `start_time` を更新して再送する（同じキーでは、本文が同じなら前回のレスポンスが返るだけで再配信されず、`start_time` を変えると 409 `idempotency_conflict`）。並行する市場応札 SKU のうち 1 つだけを取り消す場合は、同じ SKU で `delta_kw: 0.0`（`fcr` は `fcr_response_kw: 0.0`、FCR を含む `compound` は両方を指定。`compound` では `compound_breakdown` を省略）を元の指令と同じ `member_baselines[]`（削除済みのメンバーは含めない）で POST する（上げ指令・下げ指令の向きによるスキップの対象外で、ほかは元の指令と同じ判定で配信）。この方法では、consumer 単機メンバー（物理 EMS が `delta_kw: 0.0` を `dr_reduction_below_minimum`、`fcr_response_kw: 0.0` を `invalid_parameter`、`dr_capable: false` のメンバーへの指令を `not_supported` として拒否する）と、停止中・`allocation_weight: 0`・削除済みのメンバーの実行中（開始 1 分前以内を含む）の指令は消えない（待機指令で取り消してから残す SKU を登録し直す）。取り消しを POST した時刻によっては、取り消したい指令の開始直後の一部が実行されうることを明記（物理 EMS API と同じ）。付録に取り消しの例（B.3.1）と取り消し後の一覧の例（B.4.3）を追加し、B.4.2 の削除対象を開始前の `vsch_fcr_001` に変更 |
+| 6 | §6: スケジュールの実行が終わると（`end_time` 到達）、当該物理 EMS 上でほかに実行中のスケジュール（SKU を問わない）がなければ、各物理 EMS が指令のない状態（battery: 自律運転、generator: 発電抑制の指令を解除、consumer: DR 解除）に移行することを明記（物理 EMS API v2.3 の変更に追随） |
+| 7 | §5 / §8.1（top-level・メンバー）/ 付録 B.2: `dispatched_delta_kw` を実行中のスケジュールの指令Δ電力と定義し直し、実行中のスケジュールがない時に `null`、異なる市場応札 SKU の並行時は合計、待機指令の実行中は `0` となることを明記。メンバーの値は `status: 9` の間（待機指令の実行中を含む）`null` であること、top-level の合算の扱いを §5 / §8.1 で揃えた。付録 B.2 に、運用指令の実行中の時点の例であることを注記 |
+| 8 | §6 / §7.1 / OpenAPI YAML: `sku` の型を `string\|null` とし、`Sku` スキーマで `null` を許容（`sku` 省略時 `null`（運用指令）・待機指令とスキーマを一致）。OpenAPI YAML の `VppControlActivePowerResponse` の `schedule_id` / `start_time` / `end_time` を必須・非 null に修正（すべての指令がスケジュールのため）。「v1.4 現在」の記載を「現行版では」に修正 |
+| 9 | §6 / §9: 上書き時の `schedule_id` は同一 SKU（`jepx-da` ⇄ `jepx-ttv` を含む）かつ時間帯が完全一致する場合のみ継承し、それ以外は `affected_schedules` を参照することに訂正（旧記載「既存のものを引き継ぐ」）。新規 `schedule_id` が 2 つ発番されるのは中間部分重複のみであることに訂正。§6 のレスポンスの `schedule_id` の説明にも反映 |
+| 10 | §5 / §6 / §7.1 / §7.2 / §9 / OpenAPI YAML: 待機指令（`sku: null` かつ `delta_kw: 0`）は、`in_service` 状態・`allocation_weight`・メンバー種別にかかわらず全登録メンバーへ配信し（`skipped_*` にしない）、全メンバーが配信対象外でも 503 にしないことを明記。物理 EMS が待機指令を拒否した場合は `failed` とすることを明記（`failed` の定義を更新）。待機指令は `skipped_baseline_missing` の対象外とすることを明記。待機指令は物理 EMS 側でも DR 指示のバリデーションの対象外であることを明記。「待機指令の配信」の小見出しを新設し、各所からリンク |
+| 11 | §6: VPP スケジュールとメンバーの物理 EMS 上のほかのスケジュールとの後勝ちルールの適用順序は、VPP への POST 時点で決まることを明記。実行時の再評価で、POST 後に物理 EMS API に直接登録されたスケジュールを上書きしないこと、新しい指令で `skipped_*` となったメンバーでも、上書きされた VPP スケジュールの当該メンバーの部分は削除・分割すること（開始の 1 分以上前の部分に限り、実行中・開始 1 分前以内のものは残る）を明記 |
+| 12 | §6 / §10 / OpenAPI YAML: `start_time` / `end_time` の範囲（現在時刻+1分〜+90日、`start_time`+1分〜+24時間、1 分単位）を明記 |
+| 13 | §1: 配下メンバーへの直接 POST の確認方法に、メンバーの物理 EMS API `GET /control/active_power/schedules` を追加 |
+| 14 | §6: 「`type: schedule` では」等、即座指示の廃止で不要になった限定を削除 |
+| 15 | 付録 B.3: `pending` メンバーの実行時の再評価の対象を `in_service` 状態のみに訂正し（`allocation_weight` の変更は次回指令から反映、§1.3 と一致）、§7.1 の一覧の値の扱いを注記 |
+| 16 | §1.4 / §3 / §4.1 / §4.2 / §6 / §6.1 / §9 / §10 / OpenAPI YAML: `member_baselines[]` の必須指定に待機指令の例外（省略・空配列・一部のみの指定も可）を反映。§3 の「全メンバー分必須」を「全 `in_service` メンバー分」に訂正。`member_baselines[].ems_id` に `out_of_service` メンバーも指定できることを明記 |
+| 17 | §6: 実行中スケジュールへの上書き時、既存 ID を継承する部分を「実行済み部分」から「新規 `start_time` までの部分」に訂正（物理 EMS API §9.5.1 と一致） |
+| 18 | §1 / §6.1 / OpenAPI YAML / README / トップページ: 物理 EMS API の直接呼び出しの範囲を「`/baseline` 登録・取得・`/specifications` 参照・スケジュール参照・保守診断」と表記し（スケジュール参照はアグリゲーターも行う）、§1 の 2 か所の記載を揃えた。`/serviceplan` の直接参照は保守診断の一環であることを明記 |
+| 19 | §5: メンバー表の `active_power.baseline_kw` / `delta_kw` / `dispatched_delta_kw` の階層を「概要」に訂正（§5 の比較表・OpenAPI YAML・付録 B.2 と一致） |
+| 20 | §6: POST `/control/active_power` のエラーレスポンスに 409（`idempotency_conflict`）を追加（§9 と一致） |
+| 21 | §6: `multi_component` メンバーの物理 EMS 内の component への配分結果（全 component が `skipped_incompatible`、実行時のクリップ）は VPP の `dispatch_status`・`uncovered_kw` に反映しないことを明記 |
+| 22 | §6 / §9: バリデーション一覧・`invalid_parameter` の例に、`start_time` / `end_time` の範囲外・秒以下が 0 でない時刻を追加。§6 のバリデーション一覧に、`compound` の内数チェックと `schedule_split_too_narrow` は §9 を参照する旨を追記 |
+| 23 | §6: 待機指令の判定条件（`sku` が `null` または省略、かつ `delta_kw` が 0）を明記。§6 冒頭の形式の説明を物理 EMS API v2 基準に修正。`allocation_weight` による按分はメンバー単位で行うことを明記し、`multi_component` メンバーの扱いの「按分はサイト合計 `current_kw` ベース」の記載を削除 |
+| 24 | OpenAPI YAML: `VppStatusDetailsBlocks` から、本文にない `active_power.compound_breakdown` と、top-level と重複する `active_power.active_sku` を削除。info に v1.5 の主要変更を追加。409 の説明から VPP API にない「重複応動」を削除。`VppMemberStatusDetails` から本文にない `actual_frequency` を削除 |
+| 25 | §5 / §6.1 / §6 / OpenAPI YAML: `baseline_kw` の引き当て元を「直近 schedule」から「実行中の schedule（未指定、または実行中の schedule がなければ 0。並行時は物理 EMS API の代表のスケジュールの値）」に、`/baseline` の登録値を使うメンバーを consumer 単機メンバー（未登録のスロットは 0）に訂正。リクエストの `compound_breakdown: null` は未指定と同じ扱いであることを明記。物理 EMS API へのリンク先（バリデーション・逆潮流規制・冪等性）を修正 |
+| 26 | §6.1 / §6 / §7.1 / §10 / OpenAPI YAML: consumer 単機メンバーの `member_baselines[].baseline_kw` は物理 EMS では使われず、各スロットの `/baseline` の登録値が使われることを明記（物理 EMS API v2.3 に追随）。「期間の代表値を指定する」「按分配分にのみ影響する」の記載を削除し、`allocation_weight` による按分の比率には使わない（下げ指令で generator・`multi_component` に分配するかどうか、発電抑制のクリップ、応動可能量の算出には使う）ことを明記。レスポンスの `members[].baseline_kw` を、リクエストで指定された値（`number\|null`。`member_baselines[]` に含まれないメンバーは `null`）と定義 |
+| 27 | §1.4 / §5 / §6 / §7.1 / OpenAPI YAML: `dispatched` を「実行時刻を迎え物理 EMS で実行対象となった（停止中のメンバーへの待機指令を含む）」、`pending` を「物理 EMS に登録済み・実行時刻前」と定義し、POST のレスポンスは `pending` / `skipped_*` / `failed` となること、§7.1 の一覧では実行時刻以降に実行時の再評価の結果に更新すること（実行中は 60 秒周期、終了後は終了時点の値。`members[].delta_kw` / `fcr_response_kw` は POST 時点の値のまま）を明記。`last_dispatch_status` を「当該メンバーの、実行期間中の VPP スケジュールの `members[].dispatch_status`（なければ `null`）」と定義し（物理 EMS API の値と異なる場合がある）、YAML の enum から `pending` を削除。並行時の代表のスケジュールの選び方と、§7.1 の `created_at` の扱い（継承時は上書きの POST の時刻、分割で残った部分は元の値）は物理 EMS API と同じであることを明記 |
+| 28 | §1.3 / §5 / §6 / §7.1 / §9 / §10 / OpenAPI YAML: 複数のスキップ理由に該当する場合の優先順位を追加。VPP が事前に判定したスキップは再按分し、物理 EMS の拒否・配信失敗は再按分せず `uncovered_kw` に積算することを明記（記載の矛盾を解消）。このようなメンバーの `members[].delta_kw` / `fcr_response_kw` / `compound_breakdown` には配分値（按分値）を返し、`null` は VPP が POST 時点の判定でスキップしたメンバーに限ることを明記。VPP の判定による `skipped_incompatible` の `skip_reason` は `null` であることを明記。503（`no_dispatchable_members`）は POST 時点で判定し、FCR では `fcr_capable: true` かつ `in_service` かつ `allocation_weight>0` のメンバーが 0 の場合であることを明記。POST 時点で分配対象のメンバーが VPP の判定により全員 `skipped_incompatible` となる場合（FCR・FCR を含む `compound` を除く）と、実行時に全メンバーがスキップとなった場合は、503 にせず全量を `uncovered_kw` に積算することを明記。`uncovered_kw` は POST 時点では試算値（予定値。§1.3 の「配信時点のスナップショット」を訂正）で、§7.1 の一覧では実行時の結果となることを明記 |
+| 29 | §1.3 / §4.2 / §4.4 / §6 / §7.1 / §9 / OpenAPI YAML / 付録 B.3: メンバー削除時、開始の 1 分以上前のスケジュールは物理 EMS 上からも削除し、当該メンバーへの配分（POST 時点でスキップして物理 EMS に登録していないスケジュールを含む）は実行時に残りのメンバーへ再按分すること（§7.1 の一覧でも、そのスケジュールの `members[]` から除く）、実行中・開始 1 分前以内のものは物理 EMS 上に残って完了まで実行されることを明記。完了するまでは当該メンバーを待機指令の配信対象に含め（残したスケジュールのうち最も遅い終了時刻までの部分だけを配信）、待機指令の `member_baselines[]` に含められる（`member_baselines_unknown_ems` にしない）ことを明記。削除したメンバーは削除の時点で `/members` から除かれ、同じ VPP にはスケジュールが残っている間も再登録できること、POST 時点でスキップして物理 EMS に登録していなかった実行中・開始 1 分前以内のスケジュールは削除後に配信しないこと、削除後の実行分は VPP の `/status`・`/measurements` に含まれず、§7.1 の当該メンバーの `dispatch_status` は削除時点の値のまま更新しないことを明記（§4.4 に注記を新設し、項目別に記載）|
+| 30 | §4.2 / §6: generator への正の `delta_kw` は発電抑制として計画発電量の範囲で分配し（揚水のポンプ運転は分配しない）、generator をスキップするのは発電計画のない（`baseline_kw` が 0 以上の）場合に訂正（§6.1 の例と矛盾していたため）。下げ指令の再按分式を、battery だけでなく分配対象のメンバー全体で按分する式に訂正。`multi_component` の下げ指令の可否は `site_import_max_kw` と連系点目標で判定し（`site_import_max_kw=0` のサイトは `baseline_kw` が 0 以上の場合にスキップし、それ以外は連系点目標が 0 を超える分をクリップして再按分）、記載を `site_kw > 0` から `delta_kw > 0` に訂正 |
+| 31 | §6 / §7.1 / OpenAPI YAML: VPP から物理 EMS への配信には物理 EMS 側の `start_time` の下限を適用せず、配信時点で `start_time` を過ぎた場合は分単位に切り上げた時刻から登録する（残りが 1 分未満なら登録しない）ことを明記（物理 EMS API v2.3 §8.2 と同時改訂）。登録しなかったメンバーは `failed`（`skip_reason: delivery_failed`）とし、配分量を `uncovered_kw` に積算することを明記（§6 の物理 EMS 側エラーの表・`failed` の定義・OpenAPI YAML にも反映）|
+| 32 | §4.2 / §4.3 / §6 / §8.2 / 付録 B: B.1.2〜B.1.4 を、B.2 以降の時系列・B.6 の電力量履歴と矛盾しない別メンバー（蓄電所D、5 月）の例に変更（§4.2 / §4.3 のリクエスト例も同様）。B.2.2 の需要家B に `export_power_available` を追加。B.3 の FCR の例で、停止中の需要家B の `dispatch_status` を `skipped_out_of_service` に訂正（B.2 と一致）し、`baseline_kw` を同じ 14:00 開始の指令と同じ 25.0 に揃え、ラベルを登録名に合わせた（§6 の FCR スケジュール設定パラメータの例の `baseline_kw` も同様）。B.3 の FCR の指令量を、B.2 の可用電力の範囲で配分できる値（60 kW、各 30 kW）に訂正（§6 の例も同様）。B.4.1 に取得範囲（`start_time_from`）を明記し、応答時刻を B.4.2 の削除後に変更。B.6 に、B.1.1 の一覧にないメンバーが含まれる理由を注記し、各メンバーの電力量を登録期間と B.2 の規模に合わせて修正（合計値も同様）。B.2 の蓄電所C の可用電力量を SOC と整合する値に訂正（VPP 全体の合計も同様）。§8.2 の 30 分ごとの例の蓄電所A の電力量を B.2 の規模に合わせて訂正 |
+| 33 | §4.2 / §6: 下げ指令でスキップするメンバーに、consumer component のみの `multi_component` メンバーを加え、§6 の 2 つの表と再按分式を揃えた。§4.2 の consumer の下げ指令を「不可（分配スキップ）」に訂正。FIT 区分の generator メンバーは、市場応札 SKU に加えて `sku: null` の運用指令もスキップすることを明記し（物理 EMS API v2.3 に追随）、§4.2・下げ指令の表・再按分式にも反映 |
+| 34 | §4.2 / §4.4 / §9 / OpenAPI YAML: 削除したメンバーへの待機指令のレスポンスの `allocation_weight`・`label` は削除時点の値で、`dispatch_status` は実行時刻以降 `dispatched` に更新すること、物理 EMS 上に残したスケジュールが完了するまでは他の VPP に登録できない（409 `ems_registered_to_other_vpp`。§4.2 のエラー表・§9 にも記載）ことを明記|
+| 35 | §5 / §6 / §10 / OpenAPI YAML: 配分値がメンバーの能力を超える場合、クリップして `uncovered_kw` に積算するとしていた記載を、超過分を余裕のあるほかのメンバーへ再按分し（上限到達まで反復。FCR と同じ）、最終残余を `uncovered_kw` に積算するよう訂正（`uncovered_kw` の発生原因「再按分先の不足」と整合）。能力の基準を、`baseline_kw` を基準とした応動可能量（下げ指令は `import_power_available − baseline_kw`、上げ指令は `export_power_available + baseline_kw`、consumer 単機の削減は `max_dr_reduction_kw` も上限）と明記。§5 の consumer の受電可能電力を物理 EMS API と同じ契約電力ベースに訂正 |
+| 36 | §4.2 / §6 / §7.1 / OpenAPI YAML: 上げ指令・下げ指令の向きを需給調整市場の定義（上げ = 発電増・需要減、下げ = 発電減・需要増）に合わせ、`delta_kw` の正を下げ指令、負を上げ指令と呼ぶよう変更（`delta_kw` の符号の意味は変わらない）。YAML の info と `VppControlActivePowerRequest.delta_kw` の説明に符号の意味を追記 |
+| 37 | §5 / §6 / §9: FCR を含む `compound` は、`delta_kw` と `fcr_response_kw` をともに `fcr_capable: true` のメンバーだけに同じ比率で按分し（`fcr_capable: false` のメンバーは `skipped_incompatible`）、503 も FCR と同じ条件で判定することを明記 |
+| 38 | §4.2 / §6: 上げ指令で、変動電源（`pv` / `wind`）の generator 単機メンバーと `dr_capable: false` の consumer 単機メンバーをスキップすることを明記（物理 EMS API v2.3 に追随）。POST の後に登録したメンバーは、登録済みのスケジュールの配分と `members[]` に含めないことを明記 |
+| 39 | §6 / §9 / §10 / OpenAPI YAML: `compound_breakdown` の内数ロジックの最大値の判定を `s-frr` / `frr` / `rr` で行う（`fcr_response_kw` は含めない）ことに訂正し、`fcr_response_kw` は 0 以上（0.0 は取り消し用）であることを明記（物理 EMS API v2.3 に追随） |
+| 40 | §6 / §7.1 / §10 / OpenAPI YAML: FCR を含む `compound` の `uncovered_kw` は ΔkW 部分の不足量とし、FCR 部分の不足は `skipped_*` / `failed` 以外のメンバーの `members[].fcr_response_kw` の合計とリクエストの `fcr_response_kw` の差で確認すること（POST 時点の配分に対する確認であり、実行中は `/status/details` で確認する）を明記（FCR の超過分を `uncovered_kw` に積算するのは `sku: "fcr"` の場合）。FCR の能力上限の式の `import/export_power_available` を、連系点の値として読む式に訂正（応動可能量の式と一致） |
+| 41 | §6: 503（`no_dispatchable_members`）のエラー例に `error_type` を追加。§6 の FCR の能力超過の例のメンバー名を、ほかの例と重ならない名前に変更 |
+| 42 | §9: `schedule_split_too_narrow` は、時刻が 1 分単位のため通常は発生しないことを明記（物理 EMS API v2.3 に追随） |
+| 43 | §4.2 / §5 / §8.1 / OpenAPI YAML / 付録 B: §4.2 の 409 のエラー表・エラー例に `error_type` を追加し、エラー例の `details` の表記を修正。YAML の応答コードを §9 の「全般」と一致させた（認証以外の全エンドポイントで不足していた 403 / 404 / 429 を追加）。§5 / §8.1 の top-level・メンバーの `fcr_response_kw` と §8.1 の `compound_breakdown` が非 null となる条件を、`active_sku` ではなく FCR を含む指令・`compound` の指令の実行中とし（`fcr_response_kw` は `status: 9` の間 `null`、top-level は稼働中のメンバーの合算で全員 `null` なら `null`。物理 EMS API v2.3 に追随）、メンバーの `active_sku` は並行時に代表のスケジュールの SKU であり、`status: 9` の間は `null` であることを明記（YAML も同様） |
+| 44 | §5 / §8.2 / OpenAPI YAML / 付録 B.6: generator 単機メンバーの `baseline_kwh` を物理 EMS API v2.3 と同じく計画発電量の積分（正値）とし、§8.2 の例と付録 B.6 の値を訂正、§8.2 の `baseline_kwh` の説明に符号の規則を追記（YAML も同様）。§5 の `import_power_available` で generator 単機メンバーを 0、`export_power_available` で consumer 単機メンバーを 0 とするのは、物理 EMS API が返却しないため VPP が補う値であることを明記（物理 EMS API v2.3 に追随） |
+| 45 | §5 / §7.1 / §8.1 / §8.2 / §9 / OpenAPI YAML / 付録 B.2.1 / B.5 / B.6: §8.1 の実測の `delta_kw` は FCR 応動中も値を返すことを明記し（「FCR 時は `null`」を訂正。物理 EMS API と同じ）、付録 B.5 の注記も同様に訂正。§5 の達成度分析の対象から FCR・待機指令を除外。§7.1 の `compound` 時のメンバーの `delta_kw` を複合 ΔkW 約定量の配分に訂正。§9 のコード別追加フィールドに 409 `schedule_not_deletable` の `start_time` / `end_time` / `current_time` を追加。§8.2 の例と付録 B.6 の generator 単機メンバーに `manual_curtailed_kwh`、付録 B.6 の consumer 単機メンバーに `grid_to_load_kwh` / `consumption_kwh` を追加し、複合サイトのメンバーの構成（`imbalance_kwh` を返さない理由を含む）を注記して不足していたフィールドを追加。付録 B.2.1 の注記と YAML の、メンバーごとに有無が変わる項目の例を訂正。§8.1 / §8.2 / YAML の `ems_ids` の省略時を「取得期間中に登録されていた全メンバー」とし、削除済みのメンバーも指定できることを明記。§8.2 の `multi_component` の `imbalance_kwh` の返却条件を物理 EMS API と同じ `balancing_responsible: true` のサイトに訂正（top-level の加算対象も同様）|
+
+---
 
 ### v1.4 (2026-09-10) — 正式版
 

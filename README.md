@@ -13,8 +13,8 @@
 
 | API | 版 | パスプレフィックス | 仕様書 | OpenAPI 定義 | Web リファレンス |
 |---|---|---|---|---|---|
-| **EMS OpenAPI v2** ⭐推奨 | 2.2 | `/v2/ems/{id}/` | [説明書](docs/ems-openapi-v2.md)<br>[サンプル集](docs/ems-openapi-v2-samples.md) | [OpenAPI YAML](openapi/ems-openapi-v2.yaml) | [📘 API リファレンス](https://enapir.github.io/enecloud-api-spec/ems-v2.html) |
-| **VPP API v1** ⭐推奨 | 1.4 | `/v1/vpp/{vpp_id}/` | [説明書](docs/vpp-api-v1.md)<br>[サンプル集](docs/vpp-api-v1-samples.md) | [OpenAPI YAML](openapi/vpp-openapi-v1.yaml) | [📘 API リファレンス](https://enapir.github.io/enecloud-api-spec/vpp-v1.html) |
+| **EMS OpenAPI v2** ⭐推奨 | 2.3 | `/v2/ems/{id}/` | [説明書](docs/ems-openapi-v2.md)<br>[サンプル集](docs/ems-openapi-v2-samples.md) | [OpenAPI YAML](openapi/ems-openapi-v2.yaml) | [📘 API リファレンス](https://enapir.github.io/enecloud-api-spec/ems-v2.html) |
+| **VPP API v1** ⭐推奨 | 1.5 | `/v1/vpp/{vpp_id}/` | [説明書](docs/vpp-api-v1.md)<br>[サンプル集](docs/vpp-api-v1-samples.md) | [OpenAPI YAML](openapi/vpp-openapi-v1.yaml) | [📘 API リファレンス](https://enapir.github.io/enecloud-api-spec/vpp-v1.html) |
 | EMS OpenAPI v1（旧版・既存互換） | 1.13 | `/v1/ems/{id}/` | [説明書](docs/ems-openapi-v1.md) | [OpenAPI YAML](openapi/ems-openapi-v1.yaml) | [📘 API リファレンス](https://enapir.github.io/enecloud-api-spec/ems-v1.html) |
 
 > **新規開発は EMS OpenAPI v2 + VPP API v1 の組み合わせを使用してください。**
@@ -29,9 +29,9 @@
 　　└─ EMS OpenAPI v2 のみ
 
 　複数サイトを束ねて 1 リソースとして応札・制御する（アグリゲーター）
-　　└─ VPP API v1 を主に使用（v2.2 ↔ VPP v1.4 の組み合わせ）
+　　└─ VPP API v1 を主に使用（v2.3 ↔ VPP v1.5 の組み合わせ）
 　　   ・監視／精算のデータ取得は VPP API のみで完結します（v1.3 原則）
-　　   ・物理 EMS API の直接呼び出しは /baseline 登録・/specifications 参照・保守診断に限定
+　　   ・物理 EMS API の直接呼び出しは /baseline 登録・取得・/specifications 参照・スケジュール参照・保守診断に限定
 ```
 
 ---
@@ -53,7 +53,7 @@
 | GET | `/status` | リアルタイム状態取得（概要） |
 | GET | `/status/details` | リアルタイム状態取得（詳細） |
 | GET | `/specifications` | 仕様情報取得 |
-| POST | `/control/active_power` | 有効電力制御（即座／スケジュール） |
+| POST | `/control/active_power` | 有効電力制御（スケジュール） |
 | GET / DELETE | `/control/active_power/schedules` | スケジュール一覧取得／削除 |
 | POST / GET | `/baseline` | ベースライン値登録（30分粒度・一括）／取得 |
 | POST | `/measurements/active_power` | 瞬時電力履歴取得 |
@@ -68,7 +68,7 @@
 | POST / DELETE | `/members/{ems_id}` | メンバーパラメータ更新／削除 |
 | GET | `/status` | リアルタイム状態取得（概要） |
 | GET | `/status/details` | リアルタイム状態取得（詳細、ブロック構造） |
-| POST | `/control/active_power` | VPP 有効電力指令（即座／スケジュール） |
+| POST | `/control/active_power` | VPP 有効電力指令（スケジュール） |
 | GET / DELETE | `/control/active_power/schedules` | スケジュール一覧取得／削除（配下メンバーも連動削除） |
 | POST | `/measurements/active_power` | 瞬時電力履歴取得（メンバー別 + VPP 集計） |
 | POST | `/measurements/energy` | 電力量履歴取得（メンバー別 + VPP 集計） |

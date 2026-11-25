@@ -1,10 +1,21 @@
 openapi: 3.1.0
 info:
   title: ENECloud EMS OpenAPI
-  version: "2.2"
+  version: "2.3"
   description: |
     物理 EMS API。1 サイト = 1 連系点単位の制御・計測・スケジュール管理 API。
-    複数 EMS を束ねる場合は VPP API を併用する（推奨、VPP API v1.4 と一体運用）。
+    複数 EMS を束ねる場合は VPP API を併用する（推奨、VPP API v1.5 と一体運用）。
+
+    v2.3 主要変更（非互換変更あり）:
+    /control/active_power の type: immediate（即座指示）と duration_minutes を廃止（指定時 400 invalid_parameter、
+    有効電力指令は schedule に一本化）。component_id 指定の指令（コンポーネント指定制御）を廃止
+    （指定時 400 invalid_parameter、components.length ≥ 2 のサイトの指令はすべてサイトレベル制御）。
+    実行中の指令の取り消しは待機指令（sku: null、delta_kw: 0）による上書きで行う
+    （並行する SKU の一部と、components.length ≥ 2 のサイトの negawatt-spot は同じ SKU の delta_kw: 0.0）。
+    Sku スキーマで null を許容、ControlActivePowerResponse の schedule_id / start_time / end_time を必須化、
+    dispatched_components[] に fcr_response_kw を追加。
+    components.length ≥ 2 のサイトへの negawatt-spot は consumer component と battery（放電による負荷補填）に配分し、
+    DR 履行量は連系点で評価（/baseline は連系点の受電の基準値）。
 
     v2.2 主要変更（非互換変更あり）:
     /measurements/energy のレスポンスを常に data[] 配列に統一（省略時は期間全体 1 レコード、
@@ -157,13 +168,20 @@ paths:
     post:
       operationId: controlActivePower
       tags: [Control]
-      summary: 有効電力制御（即座/スケジュール）
+      summary: 有効電力制御（スケジュール）
       description: |
-        即座指示（immediate）またはスケジュール登録（schedule）。
-        SKU により必須パラメータが異なる（FCR は fcr_response_kw 必須、それ以外は delta_kw 必須）。
+        スケジュール登録（type: schedule のみ。即座指示 immediate は v2.3 で廃止）。
+        SKU により必須パラメータが異なる（FCR は fcr_response_kw 必須、それ以外は delta_kw 必須。
+        delta_kw の代わりに site_kw（連系点の絶対値）も指定可。主に components.length ≥ 2 のサイト用、fcr / compound では不可）。
+        components.length ≥ 2 のサイトの指令はすべてサイトレベル制御で、各 component への配分は EMS が行う
+        （component_id 指定の指令は v2.3 で廃止）。
 
         スケジュール重複は後勝ちルール（docs/ems-openapi-v2.md §9.5.1）。jepx-da ⇄ jepx-ttv は同一 kWh ディスパッチ
-        カテゴリとして上書き。実行中スケジュールへの上書き POST も可能（DELETE の 409 制約とは独立）。
+        カテゴリとして上書き（時間帯が完全一致する場合は schedule_id を継承）。site_kw 指令は上書き関係にない SKU の
+        指令と同じ時間帯に併存できない（400 invalid_parameter）。実行中スケジュールへの上書き POST も可能（DELETE の 409 制約とは独立）。
+        実行中の指令の取り消しは、待機指令（sku: null、delta_kw: 0）を取り消したい時間帯の終了時刻まで
+        登録して上書きする（baseline_kw は元の指令と同じ値を指定。省略時は 0。並行する SKU の一部と、
+        components.length ≥ 2 のサイトの negawatt-spot は同じ SKU の delta_kw: 0.0 で取り消す。docs/ems-openapi-v2.md §9.5.3）。
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -217,6 +235,11 @@ paths:
       operationId: deleteActivePowerSchedule
       tags: [Schedules]
       summary: スケジュール削除
+      description: |
+        開始 1 分前以上の予定済みスケジュールのみ削除可能（実行中・開始 1 分前以内・完了済みは 409）。
+        実行中の指令や、後勝ちルールの分割で複数の schedule_id にまたがった指令をまとめて取り消すには、
+        待機指令（sku: null、delta_kw: 0、baseline_kw は元の指令と同じ値）で上書きする（並行する SKU の一部と、
+        components.length ≥ 2 のサイトの negawatt-spot は同じ SKU の delta_kw: 0.0。docs/ems-openapi-v2.md §9.5.3）。
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
         - name: schedule_id
@@ -241,9 +264,10 @@ paths:
       tags: [Baseline]
       summary: ベースライン値登録（30 分粒度、一括）
       description: |
-        consumer component を含むサイトの DR 履行評価用ベースライン値（30 分粒度、kW）を登録。
+        consumer component を含むサイトの DR 履行評価用ベースライン値（30 分粒度、kW。連系点の受電の基準値で、
+        components.length ≥ 2 のサイトはサイト全体の値）を登録。
         UTC で 00 分 / 30 分境界に必須アライン。バルク上限 336 件（1 週間分）。
-        後勝ち上書き、当日調整は 5h〜2h 前の 6 コマを再 POST。
+        後勝ち上書き。当日調整は、補正した DR 時間帯のスロットを再 POST（5h〜2h 前の 6 コマは補正量の算定に使う実績）。
 
         本エンドポイントはスロット単位の後勝ち上書きのため同一内容の再送は自然冪等だが、
         再送とバルク内容の取り違えを区別するため Idempotency-Key の付与を推奨する。
@@ -536,7 +560,6 @@ components:
     SiteCapability:
       type: object
       properties:
-        adjustable: { type: boolean }
         fcr_capable: { type: boolean }
         dr_capable: { type: boolean }
         reverse_flow_allowed: { type: boolean }
@@ -584,7 +607,7 @@ components:
 
     StatusValues:
       type: object
-      description: status 共通値フィールド（site レベル / component レベル両方で使用）
+      description: /status のサイトレベルの値フィールド
       properties:
         status: { type: integer, enum: [0, 9], description: '0: in_service, 9: out_of_service' }
         current_kw: { type: [number, 'null'], description: '計測欠損時は null' }
@@ -601,17 +624,6 @@ components:
         has_warning: { type: integer, enum: [0, 1] }
         measure_timestamp: { type: [string, 'null'], format: date-time }
 
-    ComponentStatus:
-      allOf:
-        - type: object
-          required: [component_id, component_type]
-          properties:
-            component_id: { type: string }
-            component_type:
-              type: string
-              enum: [battery, generator, consumer]
-        - $ref: '#/components/schemas/StatusValues'
-
     StatusResponse:
       allOf:
         - type: object
@@ -619,10 +631,7 @@ components:
           properties:
             ems_id: { type: string }
             timestamp: { type: string, format: date-time }
-            components:
-              type: array
-              items: { $ref: '#/components/schemas/ComponentStatus' }
-              description: 'components.length ≥ 2 のサイトのみ返却（component ごとの個別状態）'
+          description: 概要レベルでは components は返却しない（component 個別の状態は /status/details）
         - $ref: '#/components/schemas/StatusValues'
 
     StatusDetailsBlocks:
@@ -637,10 +646,6 @@ components:
             dispatched_delta_kw: { type: [number, 'null'] }
             fcr_active: { type: integer, enum: [0, 1] }
             fcr_response_kw: { type: [number, 'null'] }
-            compound_breakdown:
-              type: [object, 'null']
-              additionalProperties: { type: number }
-            active_sku: { type: [string, 'null'] }
             output_control_limit: { type: [integer, 'null'] }
             output_control_reason:
               type: [string, 'null']
@@ -648,13 +653,13 @@ components:
         reactive_power:
           type: object
           description: |
-            将来枠。v2.2 では**キー自体を返却しない**（null ではなくブロック非存在）。
+            将来枠。現行版では**キー自体を返却しない**（null ではなくブロック非存在）。
             無効電力（kvar 系）は本 API のスコープ外で、EMS制御装置（PCS）側で自律管理する。
             将来実装イメージは docs/ems-openapi-v2.md §9.2.2 のサンプルを参照。
         tso_dispatch_detail:
           type: object
           description: |
-            将来枠。v2.2 では**キー自体を返却しない**（null ではなくブロック非存在）。
+            将来枠。現行版では**キー自体を返却しない**（null ではなくブロック非存在）。
             出力制御以外の TSO 指令（電圧維持・並列継続等）の受信状況を格納する予定。
             将来実装イメージは docs/ems-openapi-v2.md §9.2.2 のサンプルを参照。
         capacity:
@@ -672,17 +677,17 @@ components:
             dr_target_reduction_kw: { type: [number, 'null'] }
             dr_actual_reduction_kw: { type: [number, 'null'] }
             irradiance_w_m2: { type: [number, 'null'] }
-            actual_frequency: { type: number, description: 系統周波数 }
 
     ComponentStatusDetails:
       allOf:
         - type: object
-          required: [component_id, component_type]
+          required: [component_id, component_type, status]
           properties:
             component_id: { type: string }
             component_type:
               type: string
               enum: [battery, generator, consumer]
+            status: { type: integer, enum: [0, 9] }
         - $ref: '#/components/schemas/StatusDetailsBlocks'
 
     StatusDetailsResponse:
@@ -692,76 +697,82 @@ components:
           properties:
             ems_id: { type: string }
             status: { type: integer, enum: [0, 9] }
-            active_sku: { type: [string, 'null'] }
+            active_sku:
+              type: [string, 'null']
+              description: '応動中の SKU。並行時は代表のスケジュール（docs/ems-openapi-v2.md §7.2）の SKU。取り消し用のスケジュールだけが実行中の場合と status 9 の間は null'
             last_dispatch_status:
               type: [string, 'null']
-              enum: [dispatched, skipped_out_of_service, skipped_incompatible, pending]
-              description: 'VPP API では追加値（skipped_weight_zero / skipped_baseline_missing / failed）が定義される'
+              enum: [dispatched, skipped_out_of_service, skipped_incompatible, null]
+              description: '実行期間中のスケジュールの指令結果（並行時は active_sku と同じ代表のスケジュール）。実行期間中のスケジュールがなければ null。VPP API では追加値（skipped_weight_zero / skipped_baseline_missing / failed）が定義される'
             has_warning: { type: integer, enum: [0, 1] }
             measure_timestamp: { type: [string, 'null'], format: date-time }
             timestamp: { type: string, format: date-time }
-            components:
-              type: array
-              items: { $ref: '#/components/schemas/ComponentStatusDetails' }
-              description: 'components.length ≥ 2 のサイトのみ返却（component ごとの個別状態、5 ブロック構造）'
+            resource_state:
+              type: object
+              properties:
+                components:
+                  type: array
+                  items: { $ref: '#/components/schemas/ComponentStatusDetails' }
+                  description: 'components.length ≥ 2 のサイトでは必須返却（component ごとの個別状態）。単機サイトは省略可'
         - $ref: '#/components/schemas/StatusDetailsBlocks'
 
     # ========== /control/active_power ==========
 
     Sku:
-      type: string
-      enum: [fcr, s-frr, frr, rr, rr-fit, compound, jepx-da, jepx-ttv, negawatt-spot]
+      type: [string, 'null']
+      enum: [fcr, s-frr, frr, rr, rr-fit, compound, jepx-da, jepx-ttv, negawatt-spot, null]
+      description: 市場応札 SKU。null は市場応札を伴わない運用指令（待機指令を含む、docs/ems-openapi-v2.md §10.7）
 
     CompoundBreakdown:
-      type: object
+      type: [object, 'null']
       description: |
         複合商品の容量内訳。キーは fcr_response_kw / s-frr / frr / rr の 2 つ以上の組み合わせ。
-        内数ロジック: max(|各値|) = |delta_kw|
+        スケジュール・指令のレスポンスでは sku: compound 以外は null。瞬時電力履歴では、compound の指令（内訳指定時）の実行中は
+        active_sku によらず返す（docs/ems-openapi-v2.md §9.7）。
+        内数ロジック: max(|s-frr|, |frr|, |rr|) = |delta_kw|（fcr_response_kw は含めない）。各値の絶対値 ≤ |delta_kw|
       additionalProperties:
         type: number
 
     ControlActivePowerRequest:
       type: object
-      required: [type]
+      required: [type, start_time, end_time]
+      description: |
+        v2.3 で廃止した項目（type: immediate、duration_minutes、component_id）を指定した場合は 400 invalid_parameter。
       properties:
         type:
           type: string
-          enum: [immediate, schedule]
+          enum: [schedule]
         delta_kw:
           type: number
           minimum: -999999.9
           maximum: 999999.9
-          description: 'FCR 以外で必須、FCR では指定不可。小数第 1 位まで'
+          description: 'FCR 以外で必須（site_kw 指定時を除く）、FCR では指定不可。小数第 1 位まで'
         fcr_response_kw:
           type: number
           minimum: 0
           maximum: 999999.9
-          description: 'FCR で必須、FCR 以外では指定不可（compound 含む場合を除く）'
+          description: 'FCR で必須、FCR 以外では指定不可（FCR を含む compound を除く）。双方向幅、0 以上（0.0 は取り消し用）'
         baseline_kw:
           type: number
           minimum: -999999.9
           maximum: 999999.9
+          description: 'ベースライン電力（連系点基準）。components.length ≥ 2 のサイトは consumer の需要分を含むサイト全体の値。省略時は 0（consumer 単機サイトと、components.length ≥ 2 のサイトへの negawatt-spot の指令では、指定しても無視し、各 30 分スロットの /baseline の登録値を使用）。取り消しの待機指令では元の指令と同じ値を指定'
         site_kw:
           type: number
-          description: 'components.length ≥ 2 サイト用、サイトレベル目標電力'
-        component_id:
-          type: string
-          description: 'components.length ≥ 2 サイトで component 単位制御時'
+          minimum: -999999.9
+          maximum: 999999.9
+          description: 'サイトレベル目標電力（連系点絶対値、主に components.length ≥ 2 サイト用。単機サイトでも指定可だが冗長）。delta_kw の代わりに指定（同時指定不可、sku: fcr / compound では指定不可）'
         compound_breakdown:
           $ref: '#/components/schemas/CompoundBreakdown'
-        duration_minutes:
-          type: integer
-          minimum: 1
-          maximum: 1440
-          description: 'type=immediate で必須'
+          description: 'sku: compound 時の参考情報（任意）。null は未指定と同じ扱い'
         start_time:
           type: string
           format: date-time
-          description: 'type=schedule で必須'
+          description: '現在時刻+1分〜+90日、1 分単位（範囲外・秒以下が 0 でない時刻は 400 invalid_parameter）。VPP API から配信されるスケジュールは下限の例外（docs/ems-openapi-v2.md §8.2）'
         end_time:
           type: string
           format: date-time
-          description: 'type=schedule で必須'
+          description: 'start_time+1分〜+24時間、1 分単位（範囲外・秒以下が 0 でない時刻は 400 invalid_parameter）'
         sku:
           $ref: '#/components/schemas/Sku'
 
@@ -780,24 +791,28 @@ components:
       type: string
       enum: [dispatched, pending, skipped_out_of_service, skipped_incompatible]
       description: |
-        指令結果（docs/ems-openapi-v2.md §8.8）。
+        指令結果（docs/ems-openapi-v2.md §8.8）。dispatched: 実行時刻を迎え実行対象となった。pending: 登録済・実行時刻前。
+        指令はすべてスケジュールのため、/control/active_power のレスポンスは pending または skipped_incompatible となる（status 9 の間も pending）。
+        skipped_incompatible: 種別非対応指令、または component の仕様（DR 仕様等）を満たせないためスキップ。
+        配分対象だが配分量 0 kW の component は pending。
         VPP API では追加値（skipped_weight_zero / skipped_baseline_missing / failed）が定義される。
 
     DispatchedComponent:
       type: object
       required: [component_id, component_type, dispatch_status]
-      description: サイトレベル制御（site_kw 指令）で EMS 内部最適化が各 component に配分した結果
+      description: サイトレベル制御（components.length ≥ 2 のサイトへの指令）で EMS 内部最適化が各 component に配分した結果（登録時点の予定値）。skipped_incompatible の component は、指令の項目（delta_kw。FCR では fcr_response_kw、FCR を含む compound では両方）が 0.0、それ以外は null
       properties:
         component_id: { type: string, maxLength: 64 }
         component_type:
           type: string
           enum: [battery, generator, consumer]
-        delta_kw: { type: [number, 'null'], description: 当該 component への Δ電力配分 }
+        delta_kw: { type: [number, 'null'], description: 当該 component への Δ電力配分（FCR 指令時は null） }
+        fcr_response_kw: { type: [number, 'null'], description: 当該 component への FCR 応動可能量の配分（FCR・FCR を含む compound 指令時のみ非 null） }
         dispatch_status: { $ref: '#/components/schemas/DispatchStatus' }
 
     ControlActivePowerResponse:
       type: object
-      required: [ems_id, control_type, timestamp]
+      required: [ems_id, control_type, schedule_id, start_time, end_time, timestamp]
       properties:
         ems_id: { type: string }
         message:
@@ -805,7 +820,7 @@ components:
           description: 処理結果の人間可読メッセージ（英語）
         control_type:
           type: string
-          enum: [immediate, schedule]
+          enum: [schedule]
         delta_kw: { type: [number, 'null'] }
         fcr_response_kw: { type: [number, 'null'] }
         compound_breakdown:
@@ -813,19 +828,19 @@ components:
         baseline_kw: { type: number }
         site_kw:
           type: [number, 'null']
-          description: 'サイトレベル指令時のみ返却（components.length ≥ 2 サイト、連系点絶対値）'
+          description: 'site_kw 指令時のみ返却（連系点絶対値）'
         sku: { $ref: '#/components/schemas/Sku' }
-        duration_minutes: { type: [integer, 'null'] }
-        start_time: { type: [string, 'null'], format: date-time }
-        end_time: { type: [string, 'null'], format: date-time }
-        schedule_id: { type: [string, 'null'] }
+        start_time: { type: string, format: date-time }
+        end_time: { type: string, format: date-time }
+        schedule_id: { type: string }
         affected_schedules:
           type: array
+          description: 重複解決の影響を受けたスケジュール。上書き関係にある既存スケジュールと重ならない場合は省略
           items: { $ref: '#/components/schemas/AffectedSchedule' }
         dispatched_components:
           type: array
           items: { $ref: '#/components/schemas/DispatchedComponent' }
-          description: 'サイトレベル制御（site_kw 指令）のレスポンスにのみ含まれる配分結果（docs/ems-openapi-v2.md §9.4）'
+          description: 'components.length ≥ 2 のサイトへの指令（サイトレベル制御）のレスポンスにのみ含まれる配分結果（docs/ems-openapi-v2.md §9.4）'
         warning:
           type: string
           enum: [system_out_of_service]
@@ -843,11 +858,15 @@ components:
         schedule_id: { type: string }
         scope:
           type: string
-          enum: [site, component]
-        component_id: { type: [string, 'null'] }
+          enum: [site]
+          description: 'components.length ≥ 2 のサイトのみ返却。現行版では site 固定（component_id 指定の指令は v2.3 で廃止）'
+        component_id:
+          type: [string, 'null']
+          description: 現行版では返却しない（component_id 指定の指令は v2.3 で廃止）
         component_type:
           type: [string, 'null']
           enum: [battery, generator, consumer, null]
+          description: 現行版では返却しない（component_id 指定の指令は v2.3 で廃止）
         start_time: { type: string, format: date-time }
         end_time: { type: string, format: date-time }
         site_kw: { type: [number, 'null'] }
@@ -886,7 +905,7 @@ components:
         baseline_kw:
           type: number
           minimum: 0
-          description: '0 ≤ baseline_kw ≤ contract_kw、小数第 1 位まで'
+          description: '連系点の受電の基準値。0 ≤ baseline_kw ≤ site_import_max_kw、小数第 1 位まで'
         method_note:
           type: string
           maxLength: 64
@@ -1042,7 +1061,9 @@ components:
       properties:
         import_kwh: { type: number, minimum: 0 }
         export_kwh: { type: number, minimum: 0 }
-        baseline_kwh: { type: number }
+        baseline_kwh:
+          type: number
+          description: consumer 単機サイトは CBL（/baseline）の積分。generator 単機サイトは計画発電量の積分で正値（揚水のポンプ運転のスロットは含めない）。components.length ≥ 2 のサイトはサイトの baseline_kw の符号付きの積分。components[] 内には返さない
         self_consumed_kwh: { type: number, minimum: 0 }
         grid_to_load_kwh: { type: number, minimum: 0 }
         consumption_kwh: { type: number, minimum: 0 }
@@ -1054,7 +1075,10 @@ components:
         non_firm_curtailed_kwh: { type: number, minimum: 0 }
         manual_curtailed_kwh: { type: number, minimum: 0 }
         imbalance_kwh: { type: number }
-        dr_delivered_kwh: { type: number, minimum: 0 }
+        dr_delivered_kwh:
+          type: number
+          minimum: 0
+          description: DR 履行量 = max(0, /baseline の登録値の積分 − 連系点の import_kwh)（DR 発動時間帯のみ集計）。components.length ≥ 2 のサイトでもサイトレベルで返し、components[] 内には返さない（battery の放電で受電が減った分を含む）
 
     ComponentEnergyValues:
       allOf:
@@ -1155,7 +1179,7 @@ components:
 
     Error:
       type: object
-      required: [code, message]
+      required: [code, message, details]
       properties:
         code: { type: integer }
         message: { type: string }

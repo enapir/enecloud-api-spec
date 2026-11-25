@@ -7,10 +7,10 @@
 - VPP API v1 — [§12 変更履歴](docs/vpp-api-v1.md#12-変更履歴)
 - EMS OpenAPI v1（旧版）— [変更履歴](docs/ems-openapi-v1.md#変更履歴)
 
-EMS OpenAPI v2 と VPP API v1 は**組み合わせて運用**します。両者にまたがる変更は同時改版し（v2.1 ↔ v1.2、v2.2 ↔ v1.3）、
+EMS OpenAPI v2 と VPP API v1 は**組み合わせて運用**します。両者にまたがる変更は同時改版し（v2.1 ↔ v1.2、v2.2 ↔ v1.3、v2.3 ↔ v1.5）、
 **片方のみで完結する変更はその API 単独で改版**します（v1.4 がこれに該当）。同じ行に両方の版が記載されている場合は同時改版、片方が「—」の場合はもう一方の版はその時点の最新版のまま据え置きです。
 
-**現行の推奨組み合わせ: EMS OpenAPI v2.2 ↔ VPP API v1.4**
+**現行の推奨組み合わせ: EMS OpenAPI v2.3 ↔ VPP API v1.5**
 
 ---
 
@@ -18,7 +18,8 @@ EMS OpenAPI v2 と VPP API v1 は**組み合わせて運用**します。両者�
 
 | 日付 | EMS OpenAPI v2 | VPP API v1 | EMS OpenAPI v1 | 概要 |
 |---|:---:|:---:|:---:|---|
-| 2026-09-10 | — | **1.4** | — | **後方互換の追加のみ**。`/measurements/energy` の `members[]` に `grid_to_load_kwh` / `consumption_kwh` を追加し、需要家メンバーの消費実績も VPP API 単独で取得可能に（物理 EMS API は v2.2 のまま）|
+| 2026-11-23 | **2.3** | **1.5** | — | `/control/active_power` の `type: "immediate"`（即座指示）と `duration_minutes` を**廃止**（非互換、有効電力指令は schedule に一本化）。`component_id` 指定の指令（コンポーネント指定制御）を**廃止**（非互換、複数 component のサイトの指令はサイトレベル制御に一本化）。複数 component のサイトの `negawatt-spot` で battery による負荷補填を可能とし、DR 履行量を連系点で評価するよう変更（非互換、`/baseline` は連系点の受電の基準値を登録）。実行中・分割された指令の取り消し方法（待機指令による上書き。並行する SKU の一部は同じ SKU の `delta_kw: 0.0`）、スケジュールの実行が終わると、ほかに実行中のスケジュールがなければ指令のない状態（自律運転）に移行することを明記。VPP は待機指令（`sku: null`・`delta_kw: 0`）を `in_service` 状態・`allocation_weight`・メンバー種別にかかわらず全登録メンバーへ配信し、503 にしない（`member_baselines` は省略可、物理 EMS が拒否したメンバーは `failed`）。`dispatched_delta_kw` を実行中のスケジュールの指令Δ電力に再定義。物理 EMS API の直接呼び出しの範囲（`/baseline` 登録・取得・`/specifications` 参照・スケジュール参照・保守診断）を両仕様で揃えた。DR 指示の定義とクールダウン・重複応動の判定方法、`site_kw` 指令の併存制限、並行する指令の代表のスケジュールの決め方を明記。上げ・下げの向きを需給調整市場の定義（上げ = 発電増・需要減で `delta_kw` 負）に統一し、VPP の上げ指令・下げ指令の呼び方を変更（`delta_kw` の符号の意味は不変）。ほかの記載の誤り・不整合・不明確な点を修正（明確化の一部は、従来の記載と比べてエラー条件・スキーマ・指令終了後の動作・VPP の配分結果が変わる場合がある。各仕様の変更履歴の冒頭を参照） |
+| 2026-09-10 | — | 1.4 | — | **後方互換の追加のみ**。`/measurements/energy` の `members[]` に `grid_to_load_kwh` / `consumption_kwh` を追加し、需要家メンバーの消費実績も VPP API 単独で取得可能に（物理 EMS API は v2.2 のまま）|
 | 2026-07-25 | 2.2 | 1.3 | — | `/measurements/energy` を常に `data[]` 配列に統一（非互換）、`interval_seconds` によるコマ別・日次取得、`interval_seconds` の 5 値離散化。VPP は `ems_ids` フィルタ・`include_components`・複合上限を追加 |
 | 2026-07-15 | — | — | **1.13** | FCR 不感帯（`up_deadband` / `low_deadband`）の最小値を 0.01 → 0.00 に変更 |
 | 2026-06-17 | — | — | 1.12 | 旧版の維持更新 |
