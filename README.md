@@ -31,7 +31,7 @@
 　複数サイトを束ねて 1 リソースとして応札・制御する（アグリゲーター）
 　　└─ VPP API v1 を主に使用（v2.3 ↔ VPP v1.5 の組み合わせ）
 　　   ・監視／精算のデータ取得は VPP API のみで完結します（v1.3 原則）
-　　   ・物理 EMS API の直接呼び出しは /baseline 登録・取得・/specifications 参照・スケジュール参照・保守診断に限定
+　　   ・物理 EMS API の直接呼び出しは /baseline 登録・取得・/specifications 参照・スケジュール参照・保守診断に限定（指令・取り消しは 409 で拒否）
 ```
 
 ---
@@ -54,7 +54,7 @@
 | GET | `/status/details` | リアルタイム状態取得（詳細） |
 | GET | `/specifications` | 仕様情報取得 |
 | POST | `/control/active_power` | 有効電力制御（スケジュール） |
-| GET / DELETE | `/control/active_power/schedules` | スケジュール一覧取得／削除 |
+| GET / DELETE | `/control/active_power/schedules` | スケジュール一覧取得／取り消し |
 | POST / GET | `/baseline` | ベースライン値登録（30分粒度・一括）／取得 |
 | POST | `/measurements/active_power` | 瞬時電力履歴取得 |
 | POST | `/measurements/energy` | 電力量履歴取得 |
@@ -69,7 +69,7 @@
 | GET | `/status` | リアルタイム状態取得（概要） |
 | GET | `/status/details` | リアルタイム状態取得（詳細、ブロック構造） |
 | POST | `/control/active_power` | VPP 有効電力指令（スケジュール） |
-| GET / DELETE | `/control/active_power/schedules` | スケジュール一覧取得／削除（配下メンバーも連動削除） |
+| GET / DELETE | `/control/active_power/schedules` | スケジュール一覧取得／取り消し（配下メンバーも連動して取り消し） |
 | POST | `/measurements/active_power` | 瞬時電力履歴取得（メンバー別 + VPP 集計） |
 | POST | `/measurements/energy` | 電力量履歴取得（メンバー別 + VPP 集計） |
 

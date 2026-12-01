@@ -554,13 +554,13 @@ LNG 火力（`generator_kind: "thermal"`）が FCR で双方向応動中の例�
     "output_control_limit": 100
   },
   "capacity": {
-    "import_energy_available": 2090.0,
-    "export_energy_available": 4598.0,
+    "import_energy_available": 1504.8,
+    "export_energy_available": 5183.2,
     "import_power_available": 1999.0,
     "export_power_available": 1999.0
   },
   "resource_state": {
-    "soc": 65
+    "soc": 72
   }
 }
 ```
@@ -925,7 +925,7 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
 }
 ```
 
-> FCR の `fcr_response_kw` は **応動可能量（双方向幅、絶対値。0 以上）**。応動レンジは `baseline ± fcr_response_kw = -1999 〜 +1999 kW`。
+> FCR の `fcr_response_kw` は **応動可能量（双方向幅、絶対値。0 より大きい値）**。応動レンジは `baseline ± fcr_response_kw = -1999 〜 +1999 kW`。
 
 レスポンス:
 
@@ -1122,17 +1122,17 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
 }
 ```
 
-#### B.4.7 実行中の指令の取り消し（待機指令による上書き）
+#### B.4.7 実行中の指令を待機に切り替える（待機指令による上書き）
 
 前提（15:20:30 時点の蓄電所のスケジュール。いずれも `sku: "rr"`）: 14:00〜18:00 の `sch_101`（`delta_kw: -1000`）に 15:00〜17:00 の `sch_110`（`delta_kw: -1500`）を後勝ちで登録し、`sch_101` が 14:00〜15:00（`sch_101`）と 17:00〜18:00（`sch_111`）に分割されている状態（2025-06-20 の例。この時間帯にはほかのスケジュールはない前提）。
 
 | schedule_id | 時間帯 | `delta_kw` | 状態 |
 |---|---|---|---|
 | `sch_101` | 14:00〜15:00 | -1000 | 完了済み |
-| `sch_110` | 15:00〜17:00 | -1500 | 実行中（DELETE は 409）|
+| `sch_110` | 15:00〜17:00 | -1500 | 実行中 |
 | `sch_111` | 17:00〜18:00 | -1000 | 予定（分割で発番）|
 
-15:22〜18:00 の指令を取り消すため、待機指令を 18:00 まで登録する（[説明書 §9.5.3](ems-openapi-v2.md#実行中の指令分割された指令の取り消し)）。
+15:22〜18:00 を待機（`baseline_kw` を目標に運転）に切り替えるため、待機指令を 18:00 まで登録する（[説明書 §10.7](ems-openapi-v2.md#107-非市場応札の運用指令sku-null)）。指令をなくして自律運転に戻す場合は、待機指令ではなく DELETE で取り消す（[B.5.7](#b57-delete-実行中の指令の取り消し時間帯指定)）。
 
 リクエスト（15:20:30 に送信）:
 
@@ -1169,7 +1169,7 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
 }
 ```
 
-> 実行中の `sch_110` は 15:22 までの部分（15:00〜15:22、既存 ID）を残して分割され、分割で発番された `sch_111` は全体が待機指令の範囲に入るため削除される。15:22〜18:00 は待機指令の期間（`baseline_kw` を目標に運転）となる。`baseline_kw` には元の指令と同じ値（この例では 0.0）を指定する（[説明書 §9.5.3](ems-openapi-v2.md#実行中の指令分割された指令の取り消し)）。取り消し後の一覧は [B.5.9](#b59-get-取り消し後の一覧待機指令による上書き後) を参照。
+> 実行中の `sch_110` は 15:22 までの部分（15:00〜15:22、既存 ID）を残して分割され、分割で発番された `sch_111` は全体が待機指令の範囲に入るため削除される。15:22〜18:00 は待機指令の期間（`baseline_kw` を目標に運転）となる。待機中も元の指令と同じ基準値を保つ場合は、`baseline_kw` に元の指令と同じ値（この例では 0.0）を指定する。
 
 #### B.4.8 複数 component サイトの FCR 指令（サイトレベル）
 
@@ -1438,7 +1438,7 @@ FCR スケジュールは `delta_kw` ではなく `fcr_response_kw` で返却さ
 }
 ```
 
-#### B.5.6 DELETE 正常応答
+#### B.5.6 DELETE 正常応答（未実行のスケジュールの削除）
 
 リクエスト:
 
@@ -1452,30 +1452,63 @@ Authorization: Bearer {access_token}
 ```json
 {
   "ems_id": "a1b2c3d4e5f6789012345678901234ab",
-  "message": "Schedule deleted successfully",
+  "message": "Schedule cancelled successfully",
   "schedule_id": "sch_002",
+  "affected_schedules": [
+    { "schedule_id": "sch_002", "action": "deleted", "start_time": "2025-06-14T14:00:00Z", "end_time": "2025-06-14T16:00:00Z" }
+  ],
   "timestamp": "2025-06-13T12:30:00Z"
 }
 ```
 
-#### B.5.7 DELETE エラー（実行中・409）
+#### B.5.7 DELETE 実行中の指令の取り消し（時間帯指定）
+
+[B.4.7](#b47-実行中の指令を待機に切り替える待機指令による上書き) と同じ前提（15:20:30 時点で `sch_101` 14:00〜15:00 が完了済み、`sch_110` 15:00〜17:00 が実行中、`sch_111` 17:00〜18:00 が予定）で、待機に切り替えるのではなく、18:00 までの指令を取り消す場合（[説明書 §9.5.3](ems-openapi-v2.md#実行中の指令分割された指令の取り消し)）。
+
+リクエスト（15:20:30 に送信。`start_time` を省略しているため、取り消しの時刻 15:22 から）:
+
+```
+DELETE /v2/ems/{id}/control/active_power/schedules?end_time=2025-06-20T18:00:00Z
+Authorization: Bearer {access_token}
+```
+
+レスポンス:
+
+```json
+{
+  "ems_id": "a1b2c3d4e5f6789012345678901234ab",
+  "message": "Schedule cancelled successfully",
+  "affected_schedules": [
+    { "schedule_id": "sch_110", "action": "split",   "start_time": "2025-06-20T15:00:00Z", "end_time": "2025-06-20T15:22:00Z" },
+    { "schedule_id": "sch_111", "action": "deleted", "start_time": "2025-06-20T17:00:00Z", "end_time": "2025-06-20T18:00:00Z" }
+  ],
+  "timestamp": "2025-06-20T15:20:30Z"
+}
+```
+
+> 実行中の `sch_110` は 15:22 で打ち切られ（15:00〜15:22、既存 ID）、分割で発番されていた `sch_111` は全体が時間帯に入るため削除される。15:22 以降は指令のない状態（自律運転）となる。`sch_110` だけを打ち切る場合は `?schedule_id=sch_110` を指定する（`sch_111` は残る）。取り消し後の一覧は [B.5.9](#b59-get-取り消し後の一覧) を参照。
+
+#### B.5.8 DELETE エラー（完了済み・409、存在しない・404）
+
+完了済みのスケジュール（`end_time` が取り消しの時刻以前）の `schedule_id` 指定:
 
 ```json
 {
   "ems_id": "a1b2c3d4e5f6789012345678901234ab",
   "error": {
     "code": 409,
-    "message": "Schedule cannot be deleted",
-    "details": "Schedule is currently executing and cannot be deleted",
+    "message": "Schedule cannot be cancelled",
+    "error_type": "schedule_not_deletable",
+    "details": "Schedule has already ended and cannot be cancelled",
     "schedule_id": "sch_001",
-    "start_time": "2025-06-13T14:00:00Z",
-    "current_time": "2025-06-13T14:30:00Z"
+    "end_time": "2025-06-13T16:00:00Z",
+    "current_time": "2025-06-13T16:30:00Z"
   },
-  "timestamp": "2025-06-13T14:30:00Z"
+  "timestamp": "2025-06-13T16:30:00Z"
 }
 ```
 
-#### B.5.8 DELETE エラー（存在しない・404）
+存在しない `schedule_id`:
 
 ```json
 {
@@ -1483,6 +1516,7 @@ Authorization: Bearer {access_token}
   "error": {
     "code": 404,
     "message": "Schedule not found",
+    "error_type": "schedule_not_found",
     "details": "Schedule with id sch_999 does not exist",
     "schedule_id": "sch_999"
   },
@@ -1490,9 +1524,9 @@ Authorization: Bearer {access_token}
 }
 ```
 
-#### B.5.9 GET 取り消し後の一覧（待機指令による上書き後）
+#### B.5.9 GET 取り消し後の一覧
 
-[B.4.7](#b47-実行中の指令の取り消し待機指令による上書き) の取り消し後の一覧。取り消しの記録は待機指令のスケジュール（`sku: null`、`delta_kw: 0`）として残る。
+[B.5.7](#b57-delete-実行中の指令の取り消し時間帯指定) の取り消し後の一覧。打ち切られた `sch_110` は、短縮後の `end_time` と `cancelled_at` を持つスケジュールとして残る（15:22 以降はスケジュールがない）。
 
 ```
 GET /v2/ems/{id}/control/active_power/schedules?start_time_from=2025-06-20T00:00:00Z&start_time_to=2025-06-21T00:00:00Z
@@ -1510,7 +1544,8 @@ Authorization: Bearer {access_token}
       "delta_kw": -1000.0,
       "baseline_kw": 0.0,
       "sku": "rr",
-      "created_at": "2025-06-19T10:30:00Z"
+      "created_at": "2025-06-19T10:30:00Z",
+      "cancelled_at": null
     },
     {
       "schedule_id": "sch_110",
@@ -1519,16 +1554,8 @@ Authorization: Bearer {access_token}
       "delta_kw": -1500.0,
       "baseline_kw": 0.0,
       "sku": "rr",
-      "created_at": "2025-06-20T09:00:00Z"
-    },
-    {
-      "schedule_id": "sch_112",
-      "start_time": "2025-06-20T15:22:00Z",
-      "end_time": "2025-06-20T18:00:00Z",
-      "delta_kw": 0.0,
-      "baseline_kw": 0.0,
-      "sku": null,
-      "created_at": "2025-06-20T15:20:30Z"
+      "created_at": "2025-06-20T09:00:00Z",
+      "cancelled_at": "2025-06-20T15:20:30Z"
     }
   ],
   "timestamp": "2025-06-20T15:25:00Z"

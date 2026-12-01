@@ -10,8 +10,11 @@ info:
     /control/active_power の type: immediate（即座指示）と duration_minutes を廃止（指定時 400 invalid_parameter、
     有効電力指令は schedule に一本化）。component_id 指定の指令（コンポーネント指定制御）を廃止
     （指定時 400 invalid_parameter、components.length ≥ 2 のサイトの指令はすべてサイトレベル制御）。
-    実行中の指令の取り消しは待機指令（sku: null、delta_kw: 0）による上書きで行う
-    （並行する SKU の一部と、components.length ≥ 2 のサイトの negawatt-spot は同じ SKU の delta_kw: 0.0）。
+    指令の取り消しは DELETE に一本化（実行中のスケジュールは打ち切り、時間帯指定の DELETE を追加、
+    スケジュールに cancelled_at を追加）。待機指令（sku: null、delta_kw: 0）は baseline_kw で待機させる指令で、取り消しとは区別する。
+    スケジュール重複の後勝ちルールを SKU を問わず適用（異なる市場応札 SKU の併存を廃止。同じ時刻に実行される指令は 1 つ）。
+    VPP API のメンバーとして登録中の EMS への直接の POST /control/active_power と DELETE は 409 managed_by_vpp で拒否。
+    fcr_response_kw は 0 より大きい値のみ（0 以下は 400）。delta_kw: 0.0 は応動量 0 の指令として受け付ける。
     Sku スキーマで null を許容、ControlActivePowerResponse の schedule_id / start_time / end_time を必須化、
     dispatched_components[] に fcr_response_kw を追加。
     components.length ≥ 2 のサイトへの negawatt-spot は consumer component と battery（放電による負荷補填）に配分し、
@@ -176,12 +179,11 @@ paths:
         components.length ≥ 2 のサイトの指令はすべてサイトレベル制御で、各 component への配分は EMS が行う
         （component_id 指定の指令は v2.3 で廃止）。
 
-        スケジュール重複は後勝ちルール（docs/ems-openapi-v2.md §9.5.1）。jepx-da ⇄ jepx-ttv は同一 kWh ディスパッチ
-        カテゴリとして上書き（時間帯が完全一致する場合は schedule_id を継承）。site_kw 指令は上書き関係にない SKU の
-        指令と同じ時間帯に併存できない（400 invalid_parameter）。実行中スケジュールへの上書き POST も可能（DELETE の 409 制約とは独立）。
-        実行中の指令の取り消しは、待機指令（sku: null、delta_kw: 0）を取り消したい時間帯の終了時刻まで
-        登録して上書きする（baseline_kw は元の指令と同じ値を指定。省略時は 0。並行する SKU の一部と、
-        components.length ≥ 2 のサイトの negawatt-spot は同じ SKU の delta_kw: 0.0 で取り消す。docs/ems-openapi-v2.md §9.5.3）。
+        スケジュール重複は後勝ちルール（docs/ems-openapi-v2.md §9.5.1）で、SKU を問わず後に登録した指令が上書きする
+        （同じ時刻に実行される指令は 1 つ）。schedule_id の継承は、同一 SKU（jepx-da ⇄ jepx-ttv を含む）かつ時間帯が
+        完全一致する場合のみ。実行中スケジュールへの上書き POST も可能。
+        VPP API のメンバーとして登録中の EMS への直接の POST は 409 managed_by_vpp（VPP API から配信される指令だけを受け付ける。§9.4）。
+        指令の取り消し（指令なし・自律運転に戻す）は DELETE で行う（docs/ems-openapi-v2.md §9.5.3）。
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -234,28 +236,47 @@ paths:
     delete:
       operationId: deleteActivePowerSchedule
       tags: [Schedules]
-      summary: スケジュール削除
+      summary: スケジュール取り消し（削除・打ち切り）
       description: |
-        開始 1 分前以上の予定済みスケジュールのみ削除可能（実行中・開始 1 分前以内・完了済みは 409）。
-        実行中の指令や、後勝ちルールの分割で複数の schedule_id にまたがった指令をまとめて取り消すには、
-        待機指令（sku: null、delta_kw: 0、baseline_kw は元の指令と同じ値）で上書きする（並行する SKU の一部と、
-        components.length ≥ 2 のサイトの negawatt-spot は同じ SKU の delta_kw: 0.0。docs/ems-openapi-v2.md §9.5.3）。
+        指令の取り消し（docs/ems-openapi-v2.md §9.5.3）。schedule_id 指定と時間帯指定（start_time / end_time）の
+        どちらか一方を指定する（両方指定・両方省略は 400 invalid_parameter）。
+        取り消しの時刻は、受付時刻+1分を分単位に切り上げた時刻。未実行のスケジュールは削除し、実行中のスケジュールは
+        取り消しの時刻で打ち切る（end_time を短縮、schedule_id は継承、cancelled_at を記録）。
+        取り消してから 24 時間以内の schedule_id 指定の再送（打ち切り済みで end_time が取り消しの時刻以前のスケジュール、または削除した schedule_id）は 200（affected_schedules は空配列）。
+        実行済みのスケジュール（完了済みと、打ち切りから 24 時間を過ぎた打ち切り済み）は削除できず 409 schedule_not_deletable（履歴として残す）。
+        時刻の不正（範囲外・秒以下が 0 でない・start_time ≥ end_time）と、パラメータの組み合わせの不正は 400 invalid_parameter。
+        時間帯指定では、時間帯にかかるスケジュールを SKU を問わずまとめて削除・短縮・分割する
+        （該当なしでも 200、affected_schedules は空配列）。
+        VPP API のメンバーとして登録中の EMS への直接の DELETE は 409 managed_by_vpp。VPP API から配信される取り消しは、
+        VPP が指定した start_time から取り消す時間帯指定の DELETE として届く（取り消しの時刻の下限は適用しない。過ぎている場合は配信時点を分単位に切り上げた時刻から）。
+        取り消した時間帯は指令なし（自律運転）となる。baseline_kw で待機させる場合は待機指令を POST する。
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
         - name: schedule_id
           in: query
-          required: true
+          description: 取り消すスケジュールの ID（時間帯指定と同時指定不可）
           schema: { type: string }
+        - name: start_time
+          in: query
+          description: 取り消す時間帯の開始時刻（1 分単位）。省略時と、取り消しの時刻より前の場合は取り消しの時刻から
+          schema: { type: string, format: date-time }
+        - name: end_time
+          in: query
+          description: 取り消す時間帯の終了時刻（1 分単位。取り消しの時刻より後、現在時刻 + 90 日 以前。時間帯指定で必須）
+          schema: { type: string, format: date-time }
       responses:
         '200':
-          description: 削除成功
+          description: 取り消し成功
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/DeleteSuccessResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '498': { $ref: '#/components/responses/TokenExpired' }
 
   /v2/ems/{ems_id}/baseline:
@@ -456,11 +477,15 @@ components:
 
     DeleteSuccessResponse:
       type: object
-      required: [message, timestamp]
+      required: [message, affected_schedules, timestamp]
       properties:
         ems_id: { type: string }
-        message: { type: string, example: 'Schedule deleted successfully' }
-        schedule_id: { type: string }
+        message: { type: string, example: 'Schedule cancelled successfully' }
+        schedule_id: { type: string, description: 'schedule_id 指定の場合のみ' }
+        affected_schedules:
+          type: array
+          description: 取り消しの影響を受けたスケジュール（action は deleted / split / created）
+          items: { $ref: '#/components/schemas/AffectedSchedule' }
         timestamp: { type: string, format: date-time }
 
     # ========== Component / Site 構造 ==========
@@ -699,11 +724,11 @@ components:
             status: { type: integer, enum: [0, 9] }
             active_sku:
               type: [string, 'null']
-              description: '応動中の SKU。並行時は代表のスケジュール（docs/ems-openapi-v2.md §7.2）の SKU。取り消し用のスケジュールだけが実行中の場合と status 9 の間は null'
+              description: '応動中の SKU（実行中のスケジュールの sku）。実行中のスケジュールがない場合と status 9 の間は null'
             last_dispatch_status:
               type: [string, 'null']
               enum: [dispatched, skipped_out_of_service, skipped_incompatible, null]
-              description: '実行期間中のスケジュールの指令結果（並行時は active_sku と同じ代表のスケジュール）。実行期間中のスケジュールがなければ null。VPP API では追加値（skipped_weight_zero / skipped_baseline_missing / failed）が定義される'
+              description: '実行期間中のスケジュールの指令結果。実行期間中のスケジュールがなければ null。VPP API では追加値（skipped_weight_zero / skipped_baseline_missing / failed）が定義される'
             has_warning: { type: integer, enum: [0, 1] }
             measure_timestamp: { type: [string, 'null'], format: date-time }
             timestamp: { type: string, format: date-time }
@@ -727,9 +752,10 @@ components:
       type: [object, 'null']
       description: |
         複合商品の容量内訳。キーは fcr_response_kw / s-frr / frr / rr の 2 つ以上の組み合わせ。
-        スケジュール・指令のレスポンスでは sku: compound 以外は null。瞬時電力履歴では、compound の指令（内訳指定時）の実行中は
-        active_sku によらず返す（docs/ems-openapi-v2.md §9.7）。
+        スケジュール・指令のレスポンスでは sku: compound 以外は null。瞬時電力履歴では、compound の指令（内訳指定時）の実行中に
+        返す（docs/ems-openapi-v2.md §9.7）。
         内数ロジック: max(|s-frr|, |frr|, |rr|) = |delta_kw|（fcr_response_kw は含めない）。各値の絶対値 ≤ |delta_kw|
+        fcr_response_kw は 0 より大きい値、s-frr / frr / rr は delta_kw と同符号（違反は 400 compound_breakdown_sign_mismatch）。
       additionalProperties:
         type: number
 
@@ -746,17 +772,17 @@ components:
           type: number
           minimum: -999999.9
           maximum: 999999.9
-          description: 'FCR 以外で必須（site_kw 指定時を除く）、FCR では指定不可。小数第 1 位まで'
+          description: 'FCR 以外で必須（site_kw 指定時を除く）、FCR では指定不可。小数第 1 位まで。0.0 も指定可（応動量 0 の指令。期間中は baseline_kw を目標に運転し、DR 指示とはみなさない。sku: null なら待機指令。FCR を含む compound では指定不可。詳細は docs/ems-openapi-v2.md §9.4）'
         fcr_response_kw:
           type: number
-          minimum: 0
+          exclusiveMinimum: 0
           maximum: 999999.9
-          description: 'FCR で必須、FCR 以外では指定不可（FCR を含む compound を除く）。双方向幅、0 以上（0.0 は取り消し用）'
+          description: 'FCR で必須、FCR 以外では指定不可（FCR を含む compound を除く）。双方向幅、0 より大きい値（0 以下は 400 fcr_response_kw_must_be_positive）'
         baseline_kw:
           type: number
           minimum: -999999.9
           maximum: 999999.9
-          description: 'ベースライン電力（連系点基準）。components.length ≥ 2 のサイトは consumer の需要分を含むサイト全体の値。省略時は 0（consumer 単機サイトと、components.length ≥ 2 のサイトへの negawatt-spot の指令では、指定しても無視し、各 30 分スロットの /baseline の登録値を使用）。取り消しの待機指令では元の指令と同じ値を指定'
+          description: 'ベースライン電力（連系点基準）。components.length ≥ 2 のサイトは consumer の需要分を含むサイト全体の値。省略時は 0（consumer 単機サイトと、components.length ≥ 2 のサイトへの negawatt-spot の指令では、指定しても無視し、各 30 分スロットの /baseline の登録値を使用）'
         site_kw:
           type: number
           minimum: -999999.9
@@ -835,7 +861,7 @@ components:
         schedule_id: { type: string }
         affected_schedules:
           type: array
-          description: 重複解決の影響を受けたスケジュール。上書き関係にある既存スケジュールと重ならない場合は省略
+          description: 重複解決の影響を受けたスケジュール。既存スケジュールと重ならない場合は省略
           items: { $ref: '#/components/schemas/AffectedSchedule' }
         dispatched_components:
           type: array
@@ -877,6 +903,10 @@ components:
         baseline_kw: { type: number }
         sku: { $ref: '#/components/schemas/Sku' }
         created_at: { type: string, format: date-time }
+        cancelled_at:
+          type: [string, 'null']
+          format: date-time
+          description: 取り消しの受付時刻。DELETE で end_time が短縮された（打ち切られた）スケジュールに設定（再度打ち切った場合は最後の取り消しの受付時刻）。それ以外は null
 
     SchedulesListResponse:
       type: object
@@ -1078,7 +1108,7 @@ components:
         dr_delivered_kwh:
           type: number
           minimum: 0
-          description: DR 履行量 = max(0, /baseline の登録値の積分 − 連系点の import_kwh)（DR 発動時間帯のみ集計）。components.length ≥ 2 のサイトでもサイトレベルで返し、components[] 内には返さない（battery の放電で受電が減った分を含む）
+          description: DR 履行量 = max(0, /baseline の登録値の積分 − 連系点の import_kwh)（DR 発動時間帯のみ集計。打ち切った DR は短縮後の end_time まで）。components.length ≥ 2 のサイトでもサイトレベルで返し、components[] 内には返さない（battery の放電で受電が減った分を含む）
 
     ComponentEnergyValues:
       allOf:
@@ -1135,11 +1165,11 @@ components:
         dr_dispatched_count:
           type: integer
           minimum: 0
-          description: 期間サマリ（top-level のみ、data[] 各レコードには含めない。consumer component を含むサイトのみ）
+          description: '期間サマリ（top-level のみ、data[] 各レコードには含めない。consumer component を含むサイトのみ）。打ち切った DR も 1 回と数え、開始前に取り消した DR と delta_kw: 0.0 の指令は数えない'
         dr_total_dispatched_minutes:
           type: integer
           minimum: 0
-          description: 期間サマリ（同上）
+          description: 期間サマリ（同上）。打ち切った DR は開始から短縮後の end_time までの実行した時間
         data:
           type: array
           maxItems: 1488
@@ -1217,11 +1247,11 @@ components:
             - schedule_split_too_narrow
             - schedule_not_found
             - schedule_not_deletable
+            - managed_by_vpp
             - dr_reduction_below_minimum
             - dr_reduction_exceeds_maximum
             - dr_duration_below_minimum
             - dr_cooldown_active
-            - dr_duplicate_dispatch
             - compound_breakdown_not_allowed
             - compound_breakdown_max_mismatch
             - compound_breakdown_value_exceeds_total
@@ -1277,7 +1307,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     Conflict:
-      description: 409 削除不可／重複応動／冪等キー競合
+      description: 409 取り消し不可／VPP 管理中（managed_by_vpp）／冪等キー競合
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }

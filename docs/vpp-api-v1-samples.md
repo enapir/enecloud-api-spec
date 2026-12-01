@@ -346,7 +346,7 @@
 }
 ```
 
-> `dispatch_status: pending` のメンバーへの `delta_kw` および `uncovered_kw` は登録時点の計算値（予定値）。実行時に `in_service` 状態を再評価して配分し直す（`allocation_weight` は指令時点の値を使用。削除したメンバーへの配分も、開始の 1 分以上前のスケジュールでは、実行時に残りのメンバーへ再按分する）。§7.1 の一覧では、`uncovered_kw` と `dispatch_status` は実行時の結果に更新され、`members[].delta_kw` は POST 時点の値のまま。連系点目標電力（概念値）は `baseline_kw + delta_kw` でクライアント側が派生算出する。
+> `dispatch_status: pending` のメンバーへの `delta_kw` および `uncovered_kw` は登録時点の計算値（予定値）。実行時に `in_service` 状態を再評価して配分し直す（`allocation_weight` は指令時点の値を使用。削除したメンバーへの配分も、実行時に残りのメンバーへ再按分する）。§7.1 の一覧では、`uncovered_kw` と `dispatch_status` は実行時の結果に更新され、`members[].delta_kw` は POST 時点の値のまま。連系点目標電力（概念値）は `baseline_kw + delta_kw` でクライアント側が派生算出する。
 
 **成功時（FCR スケジュール登録）**:
 
@@ -359,7 +359,7 @@
   "fcr_response_kw": 60.0,
   "sku": "fcr",
   "schedule_id": "vsch_fcr_001",
-  "start_time": "2026-04-04T14:00:00Z",
+  "start_time": "2026-04-04T16:00:00Z",
   "end_time": "2026-04-04T20:00:00Z",
   "uncovered_kw": 0.0,
   "members": [
@@ -397,9 +397,9 @@
 
 > **FCR の按分**: `fcr_response_kw: 60` が `fcr_capable: true` の蓄電所A・蓄電所C（weight 100/100）に均等按分され、各 `fcr_response_kw: 30`（B.2.1 の可用電力の範囲内のため `uncovered_kw: 0.0`）。需要家B は停止中のため `skipped_out_of_service`（`fcr_capable: false` でもあるが、停止中が優先される。[説明書 §6](vpp-api-v1.md#バリデーション一覧) の skip 理由の優先順位）。`in_service` であれば `skipped_incompatible`（FCR 応動不可）となる。
 
-### B.3.1 実行中の指令の取り消し（待機指令による上書き）
+### B.3.1 待機指令（実行中の指令を待機に切り替える）
 
-14:00〜16:00 に実行中の `vsch_001`（上記「成功時（スケジュール登録）」）を、14:40:30 に 14:42 以降取り消す場合（上記 FCR サンプルの `vsch_fcr_001` は [B.4.2](#b42-controlactive_powerschedules削除) で削除済み）（[説明書 §7.2](vpp-api-v1.md#実行中の指令分割された指令の取り消し)）。
+14:00〜16:00 に実行中の `vsch_001`（上記「成功時（スケジュール登録）」）を、14:40:30 に POST して 14:42 以降を待機に切り替える場合（[説明書 §6 待機指令の配信](vpp-api-v1.md#待機指令の配信)）。指令をなくして自律運転に戻す場合は、待機指令ではなく DELETE で取り消す（[B.4.2](#b42-controlactive_powerschedules削除)）。
 
 リクエスト:
 
@@ -467,13 +467,13 @@
 
 > 実行中の `vsch_001` は 14:42 までの部分（14:00〜14:42、既存 ID）を残して分割され、14:42〜16:00 は待機指令 `vsch_002` に置き換わる。待機指令は停止中の需要家Bを含む全メンバーへ配信され（[説明書 §6 待機指令の配信](vpp-api-v1.md#待機指令の配信)）、各メンバーの物理 EMS 上の個別スケジュールも、同じ時間帯が待機指令で上書きされる。
 
-> この例では、待機中も各メンバーのベースラインを維持するため、元の指令と同じ `member_baselines` を指定している（需要家B は consumer 単機メンバーのため、物理 EMS では `/baseline` の登録値が使われる。待機指令の開始時刻 14:42 を含む 14:30 スロットの登録値も 25.0 の想定）。待機指令では `member_baselines` を省略できるが、省略したメンバーへは `baseline_kw` なしで配信され（物理 EMS 上は 0。consumer 単機メンバーは `/baseline` の登録値）、レスポンスの `members[].baseline_kw` は `null` になる（[説明書 §6 待機指令の配信](vpp-api-v1.md#待機指令の配信)）。取り消し後の一覧は [B.4.3](#b43-取り消し後の一覧待機指令による上書き後) を参照。
+> この例では、待機中も各メンバーのベースラインを維持するため、元の指令と同じ `member_baselines` を指定している（需要家B は consumer 単機メンバーのため、物理 EMS では `/baseline` の登録値が使われる。待機指令の開始時刻 14:42 を含む 14:30 スロットの登録値も 25.0 の想定）。待機指令では `member_baselines` を省略できるが、省略したメンバーへは `baseline_kw` なしで配信され（物理 EMS 上は 0。consumer 単機メンバーは `/baseline` の登録値）、レスポンスの `members[].baseline_kw` は `null` になる（[説明書 §6 待機指令の配信](vpp-api-v1.md#待機指令の配信)）。上書き後の一覧は [B.4.3](#b43-待機指令による上書き後の一覧) を参照。
 
 ## B.4 有効電力スケジュール管理
 
 ### B.4.1 `/control/active_power/schedules`（一覧取得）
 
-14:00 以降のスケジュールを取得する例（B.3 の `vsch_fcr_001` は B.4.2 で削除済み）。
+14:00 以降のスケジュールを取得する例（B.3 の `vsch_fcr_001`（16:00〜20:00）は B.4.2 で削除済み）。
 
 ```
 GET /v1/vpp/{vpp_id}/control/active_power/schedules?start_time_from=2026-04-04T14:00:00Z&start_time_to=2026-04-05T00:00:00Z
@@ -492,6 +492,7 @@ Authorization: Bearer {access_token}
       "start_time": "2026-04-04T14:00:00Z",
       "end_time": "2026-04-04T16:00:00Z",
       "created_at": "2026-04-04T10:30:00Z",
+      "cancelled_at": null,
       "uncovered_kw": 0.0,
       "members": [
         {
@@ -527,22 +528,70 @@ Authorization: Bearer {access_token}
 
 ### B.4.2 `/control/active_power/schedules`（削除）
 
-**成功時（200 OK）**:
+**開始前のスケジュールの取り消し（200 OK）**:
+
+```
+DELETE /v1/vpp/{vpp_id}/control/active_power/schedules?schedule_id=vsch_fcr_001
+Authorization: Bearer {access_token}
+```
 
 ```json
 {
   "vpp_id": "f1b2c3d4e5f6789012345678901234ab",
-  "message": "Schedule deleted successfully",
+  "message": "Schedule cancelled successfully",
   "schedule_id": "vsch_fcr_001",
+  "affected_schedules": [
+    { "schedule_id": "vsch_fcr_001", "action": "deleted", "start_time": "2026-04-04T16:00:00Z", "end_time": "2026-04-04T20:00:00Z" }
+  ],
+  "members": [
+    { "ems_id": "a1b2c3d4e5f6789012345678901234ab", "label": "蓄電所A", "cancel_status": "cancelled" },
+    { "ems_id": "c3d4e5f6789012345678901234abcdef", "label": "蓄電所C", "cancel_status": "cancelled" }
+  ],
   "timestamp": "2026-04-04T10:35:00Z"
 }
 ```
 
-> [B.3](#b3-controlactive_power) で登録した FCR スケジュール `vsch_fcr_001`（開始前）を削除する例。
+> [B.3](#b3-controlactive_power) で登録した FCR スケジュール `vsch_fcr_001`（開始前）を取り消す例。スケジュールごと削除される。需要家B は POST 時点でスキップされ、物理 EMS にスケジュールを登録していないため、`members[]` に含まれない。
 
-### B.4.3 取り消し後の一覧（待機指令による上書き後）
+**実行中のスケジュールの取り消し（200 OK、打ち切り）**:
 
-[B.3.1](#b31-実行中の指令の取り消し待機指令による上書き) の取り消し後、14:45 に一覧を取得した例（リクエストは B.4.1 と同じ。`start_time_from=2026-04-04T14:00:00Z`）。
+14:00〜16:00 に実行中の `vsch_001` を、14:40:30 に取り消す例（取り消しの時刻は 14:42。[B.3.1](#b31-待機指令実行中の指令を待機に切り替える) の待機指令を POST せず、指令をなくす場合。[説明書 §7.2](vpp-api-v1.md#72-delete-controlactive_powerschedules削除)）。
+
+```
+DELETE /v1/vpp/{vpp_id}/control/active_power/schedules?schedule_id=vsch_001
+Authorization: Bearer {access_token}
+```
+
+```json
+{
+  "vpp_id": "f1b2c3d4e5f6789012345678901234ab",
+  "message": "Schedule cancelled successfully",
+  "schedule_id": "vsch_001",
+  "affected_schedules": [
+    { "schedule_id": "vsch_001", "action": "split", "start_time": "2026-04-04T14:00:00Z", "end_time": "2026-04-04T14:42:00Z" }
+  ],
+  "members": [
+    { "ems_id": "a1b2c3d4e5f6789012345678901234ab", "label": "蓄電所A", "cancel_status": "cancelled" },
+    { "ems_id": "c3d4e5f6789012345678901234abcdef", "label": "蓄電所C", "cancel_status": "cancelled" }
+  ],
+  "timestamp": "2026-04-04T14:40:30Z"
+}
+```
+
+> 取り消しの時刻は、受付時刻（14:40:30）+1分を分単位に切り上げた 14:42。`vsch_001` は 14:42 までの部分（既存 ID）が残り、14:42 以降は取り消される。蓄電所A・蓄電所C の物理 EMS 上の個別スケジュールも 14:42 で打ち切られ、14:42 以降は指令のない状態（自律運転）に移行する。取り消し後の一覧（§7.1）では、`vsch_001` は `"end_time": "2026-04-04T14:42:00Z"`、`"cancelled_at": "2026-04-04T14:40:30Z"` となる。
+
+**時間帯指定の取り消し**:
+
+```
+DELETE /v1/vpp/{vpp_id}/control/active_power/schedules?start_time=2026-04-04T15:00:00Z&end_time=2026-04-04T16:00:00Z
+Authorization: Bearer {access_token}
+```
+
+> 15:00〜16:00 にかかる VPP スケジュールをまとめて取り消す例。後勝ちルールで分割され複数の `schedule_id` にまたがった指令の取り消しに使う。レスポンスは上と同じ形式で、`schedule_id` を含まない。
+
+### B.4.3 待機指令による上書き後の一覧
+
+[B.3.1](#b31-待機指令実行中の指令を待機に切り替える) の待機指令の POST 後、14:45 に一覧を取得した例（リクエストは B.4.1 と同じ。`start_time_from=2026-04-04T14:00:00Z`）。
 
 ```json
 {
@@ -556,6 +605,7 @@ Authorization: Bearer {access_token}
       "start_time": "2026-04-04T14:00:00Z",
       "end_time": "2026-04-04T14:42:00Z",
       "created_at": "2026-04-04T10:30:00Z",
+      "cancelled_at": null,
       "uncovered_kw": 0.0,
       "members": [
         {
@@ -592,6 +642,7 @@ Authorization: Bearer {access_token}
       "start_time": "2026-04-04T14:42:00Z",
       "end_time": "2026-04-04T16:00:00Z",
       "created_at": "2026-04-04T14:40:30Z",
+      "cancelled_at": null,
       "uncovered_kw": 0.0,
       "members": [
         {
