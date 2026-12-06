@@ -14,8 +14,8 @@ body:
     attributes:
       label: 対象の仕様
       options:
-        - EMS OpenAPI v2 (2.3)
-        - VPP API v1 (1.5)
+        - EMS OpenAPI v2 (2.4)
+        - VPP API v1 (1.6)
         - EMS OpenAPI v1 (1.13・旧版)
         - リポジトリ全体 / 公開サイト
     validations:

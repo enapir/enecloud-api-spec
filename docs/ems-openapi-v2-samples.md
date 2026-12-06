@@ -1,16 +1,17 @@
 # EMS OpenAPI v2 サンプル集
 
-**対象バージョン**: 2.3
+**対象バージョン**: 2.4
 **本編**: [ENECloud EMS OpenAPI 説明書 v2](ems-openapi-v2.md)
 
 > 本書は [EMS OpenAPI 説明書 v2](ems-openapi-v2.md) のリクエスト／レスポンスのサンプル集です。
-> フィールドの定義・制約・バリデーションは本編の該当節を参照してください。
-> サンプルの時刻はすべて UTC です（JST = UTC+9）。日射量などの値は説明用で、時刻の昼夜とは対応していません。
+> フィールドの定義・制約・バリデーションは説明書の該当節を参照してください。本書の「説明書 §x」は、説明書の節を指します。
+> サンプルの時刻はすべて UTC です（JST = UTC+9）。日射量などの値は説明用で、原則として時刻の昼夜とは対応していません（時間帯を明記した例（B.2.9 / B.7.4 の揚水のポンプ運転、B.6.2 の当日調整）を除く）。
+> 本サンプル集の `ems_id` は例示用です。[VPP API サンプル集](vpp-api-v1-samples.md) にも同じ ID が出てきますが、本サンプル集のサイトとは別のサイトを表します。
 
 ---
 
 
-本付録は全 API のリクエスト/レスポンス JSON サンプルを集約しています。各 API の本文セクションでは項目定義のみを記述し、サンプルは本付録を参照する構成です。
+本書は、全 API のリクエスト／レスポンスの JSON サンプルを API ごと（B.1〜B.9）にまとめ、エラーレスポンスの例を B.10 にまとめたものです（API ごとの節にも、その API に固有のエラーの例があります）。説明書の各 API の節には項目定義だけを記載し、サンプルは本書の該当節を参照する構成です。
 
 ### B.1 認証
 
@@ -30,9 +31,11 @@ Authorization: Bearer {refresh_token}
   "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
   "token_type": "Bearer",
   "expires_in": 2592000,
-  "expires_at": "2025-08-20T10:30:00Z"
+  "expires_at": "2025-07-13T10:30:00Z"
 }
 ```
+
+> `expires_at` は発行時刻（この例では 2025-06-13T10:30:00Z）の 30 日後（`expires_in` = 2,592,000 秒）。
 
 ### B.2 `/status` `/status/details`
 
@@ -207,7 +210,7 @@ Authorization: Bearer {access_token}
   "fcr_active": 0,
   "dr_active": 0,
   "import_power_available": 2000.0,
-  "export_power_available": 1500.0,
+  "export_power_available": 2000.0,
   "import_energy_available": 1500.0,
   "export_energy_available": 2500.0,
   "current_kw": 350.5,
@@ -248,7 +251,7 @@ Authorization: Bearer {access_token}
     "import_energy_available": 1500.0,
     "export_energy_available": 2500.0,
     "import_power_available": 2000.0,
-    "export_power_available": 1500.0
+    "export_power_available": 2000.0
   },
   "resource_state": {
     "dr_active": 0,
@@ -265,8 +268,8 @@ Authorization: Bearer {access_token}
         "capacity": {
           "import_energy_available": 1500.0,
           "export_energy_available": 2500.0,
-          "import_power_available": 500.0,
-          "export_power_available": 500.0
+          "import_power_available": 1999.0,
+          "export_power_available": 1999.0
         },
         "resource_state": {
           "soc": 60
@@ -313,6 +316,8 @@ Authorization: Bearer {access_token}
 
 > `site_capability` / `site_constraints`（`voltage_class` / `measurement_point` / `site_import_max_kw` / `site_export_max_kw`）および各 component の静的属性（`fcr_capable` / `dr_capable` 等）はすべて `/specifications` で取得。各 component も同じ階層構造（`active_power` / `capacity` / `resource_state`）でフィールドサブセットを返す。`reactive_power` / `tso_dispatch_detail` ブロックは現行版では未返却。
 
+> **可用量の値**: `bat-1` の `import_power_available` / `export_power_available` は定格（B.3.6 の `import_pwr_max` / `export_pwr_max` = 1999.0）で、現在の充放電（200 kW 放電中）の分は差し引かない（B.2.1 と同じ）。可用電力量は、定格容量 5,000 kWh・SOC 運用範囲 10〜90%（B.3.6）・SOC 60% から、`import_energy_available` = 5,000 × (90 − 60)% = 1,500 kWh、`export_energy_available` = 5,000 × (60 − 10)% = 2,500 kWh。サイトの `import_power_available` / `export_power_available` は連系点の値で、component の可用電力の合計と、連系点の上限（`site_import_max_kw` / `site_export_max_kw`）の小さいほうとしている（[説明書 §9.2.1](ems-openapi-v2.md#921-status-概要)）。この例では、受電側は `bat-1`（1999.0）と `load-1`（2000.0）の合計 3999.0 が `site_import_max_kw`（2000.0）を超えるため 2000.0、送電側は `bat-1`（1999.0）と `pv-1`（1000.0）の合計 2999.0 が `site_export_max_kw`（2000.0）を超えるため 2000.0。
+
 
 #### B.2.5 工場+battery（需給調整双方向応動、逆潮流不可）
 
@@ -333,11 +338,12 @@ Authorization: Bearer {access_token}
     "delta_kw": -300.0,
     "dispatched_delta_kw": null,
     "fcr_active": 1,
-    "fcr_response_kw": 800.0
+    "fcr_response_kw": 800.0,
+    "output_control_limit": 100
   },
   "capacity": {
-    "import_energy_available": 2000.0,
-    "export_energy_available": 2400.0,
+    "import_energy_available": 1750.0,
+    "export_energy_available": 2250.0,
     "import_power_available": 2000.0,
     "export_power_available": 0.0
   },
@@ -349,6 +355,7 @@ Authorization: Bearer {access_token}
         "component_type": "consumer",
         "status": 0,
         "active_power": { "current_kw": 1500.0, "fcr_active": 0 },
+        "capacity": { "import_power_available": 2000.0 },
         "resource_state": { "dr_active": 0, "dr_target_reduction_kw": null, "dr_actual_reduction_kw": null }
       },
       {
@@ -356,7 +363,7 @@ Authorization: Bearer {access_token}
         "component_type": "battery",
         "status": 0,
         "active_power": { "current_kw": -300.0, "fcr_active": 1, "fcr_response_kw": 800.0, "output_control_limit": 100 },
-        "capacity": { "import_energy_available": 2000.0, "export_energy_available": 2400.0, "import_power_available": 800.0, "export_power_available": 800.0 },
+        "capacity": { "import_energy_available": 1750.0, "export_energy_available": 2250.0, "import_power_available": 800.0, "export_power_available": 800.0 },
         "resource_state": { "soc": 55 }
       }
     ]
@@ -365,10 +372,14 @@ Authorization: Bearer {access_token}
 ```
 
 > **構成のポイント**:
-> - サイト `active_power.current_kw: +1200` = 工場消費 1500 − battery 放電 300（自家消費）
-> - `site_export_max_kw: 0`（逆潮流不可）は `/specifications` で取得（静的属性）
+>
+> - サイト `active_power.current_kw: 1200.0`（受電）= 工場消費 1500 − battery 放電 300（自家消費）
+> - `site_export_max_kw: 0.0`（逆潮流不可）は `/specifications` で取得（静的属性）
 > - `active_power.fcr_active: 1` = battery が FCR 周波数応動を実行中
-> - 工場負荷は通常運転を維持（FCR は battery が担当）
+> - 工場負荷は通常運転を維持（FCR は battery が担当）。FCR の応動では `dr_active` を変えないため、`dr_active` は 0
+> - battery（`bat-1`）は定格容量 5,000 kWh・SOC 運用範囲 10〜90% の想定（このサイトの `/specifications` の例は掲載していない）。SOC 55% から、`import_energy_available` = 5,000 × (90 − 55)% = 1,750 kWh、`export_energy_available` = 5,000 × (55 − 10)% = 2,250 kWh
+> - サイトの `import_power_available` / `export_power_available` は連系点の値で、component の可用電力の合計と、連系点の上限の小さいほう（[説明書 §9.2.1](ems-openapi-v2.md#921-status-概要)）。`site_import_max_kw: 2000.0`・`site_export_max_kw: 0.0` の想定で、受電側は `load-1`（2000.0。契約電力ベース）と `bat-1`（800.0）の合計 2800.0 が `site_import_max_kw` を超えるため 2000.0、送電側は `bat-1`（800.0）が `site_export_max_kw`（0.0）を超えるため 0.0
+> - サイトの `output_control_limit` は、battery を含むサイトなので返す（generator を含まないため `output_control_reason` は返さない）。`load-1` は consumer なので `capacity` は `import_power_available` だけを返す
 > - `site_capability` / `site_constraints`（`dr_capable` / `fcr_capable` / `site_*_max_kw` 等）および各 component の静的属性は `/specifications` で取得
 
 #### B.2.6 PV+battery（発電事業者連系、FIP・送電中）
@@ -393,11 +404,12 @@ consumer なしの FIP-PV+蓄電サイト（発電事業者連系、[説明書 �
     "dispatched_delta_kw": -200.0,
     "fcr_active": 0,
     "fcr_response_kw": null,
-    "output_control_limit": 100
+    "output_control_limit": 100,
+    "output_control_reason": null
   },
   "capacity": {
-    "import_energy_available": 1500.0,
-    "export_energy_available": 2500.0,
+    "import_energy_available": 1250.0,
+    "export_energy_available": 2750.0,
     "import_power_available": 100.0,
     "export_power_available": 2000.0
   },
@@ -416,7 +428,7 @@ consumer なしの FIP-PV+蓄電サイト（発電事業者連系、[説明書 �
         "component_type": "battery",
         "status": 0,
         "active_power": { "current_kw": -200.0, "fcr_active": 0, "output_control_limit": 100 },
-        "capacity": { "import_energy_available": 1500.0, "export_energy_available": 2500.0, "import_power_available": 800.0, "export_power_available": 800.0 },
+        "capacity": { "import_energy_available": 1250.0, "export_energy_available": 2750.0, "import_power_available": 800.0, "export_power_available": 800.0 },
         "resource_state": { "soc": 65 }
       }
     ]
@@ -424,7 +436,9 @@ consumer なしの FIP-PV+蓄電サイト（発電事業者連系、[説明書 �
 }
 ```
 
-> `site_capability` / `site_constraints` および各 component の静的属性（`fcr_capable` 等）は `/specifications` で取得。
+> `site_capability` / `site_constraints` および各 component の静的属性（`fcr_capable` 等）は `/specifications` で取得。battery（`bat-1`）は定格容量 5,000 kWh・SOC 運用範囲 10〜90% の想定（このサイトの `/specifications` の例は掲載していない）。SOC 65% から、`import_energy_available` = 5,000 × (90 − 65)% = 1,250 kWh、`export_energy_available` = 5,000 × (65 − 10)% = 2,750 kWh。
+
+> **可用電力の値**: サイトの `import_power_available` / `export_power_available` は連系点の値で、component の可用電力の合計と、連系点の上限の小さいほう（[説明書 §9.2.1](ems-openapi-v2.md#921-status-概要)）。`site_import_max_kw: 100.0`・`site_export_max_kw: 2000.0` の想定で、受電側は `bat-1`（800.0）が `site_import_max_kw` を超えるため 100.0、送電側は `pv-1`（1500.0）と `bat-1`（800.0）の合計 2300.0 が `site_export_max_kw` を超えるため 2000.0。
 
 
 #### B.2.7 単独 FIT-PV（generator 単機、発電中）
@@ -495,7 +509,7 @@ LNG 火力（`generator_kind: "thermal"`）が FCR で双方向応動中の例�
 }
 ```
 
-> **解釈**: 計画発電量 100,000 kW（`active_power.baseline_kw: -100000`）に対し、現時点で 100,200 kW 送電中（周波数偏差に追従して微増）。応動レンジは ±30,000 kW（70,000 〜 130,000 kW 送電）。`generator_kind` / `fcr_capable` 等の component 静的属性および `site_capability` は `/specifications` で取得。本サンプルは `reactive_power` / `tso_dispatch_detail` ブロック未返却の現行版形式。`tso_dispatch_detail` を含む将来拡張イメージは [§9.2.2 サンプル（火力発電所）](ems-openapi-v2.md#922-statusdetails-詳細) 参照。
+> **解釈**: 計画発電量 100,000 kW（`active_power.baseline_kw: -100000.0`）に対し、現時点で 100,200 kW 送電中（周波数偏差に追従して微増）。応動レンジは ±30,000 kW（70,000 〜 130,000 kW 送電）。`generator_kind` / `fcr_capable` 等の component 静的属性および `site_capability` は `/specifications` で取得。本サンプルは `reactive_power` / `tso_dispatch_detail` ブロック未返却の現行版形式。`tso_dispatch_detail` を含む将来拡張イメージは [§9.2.2 サンプル（火力発電所）](ems-openapi-v2.md#922-statusdetails-詳細) 参照。
 
 #### B.2.9 揚水発電所（generator、pumped_storage、ポンプ運転中）
 
@@ -529,7 +543,7 @@ LNG 火力（`generator_kind: "thermal"`）が FCR で双方向応動中の例�
 }
 ```
 
-> **解釈**: 上池への揚水（ポンプ運転）中、`current_kw: +250000`（受電方向 = 系統からの受電 250,000 kW）。ポンプ運転計画を `baseline_kw: 250000.0` とする待機指令（`sku: null`、`delta_kw: 0`）が実行中で、`baseline_kw: +250000` はその値。揚水発電所は発電/ポンプ運転で双方向の `current_kw` を取りうる稀有な generator。
+> **解釈**: 上池への揚水（ポンプ運転）中、`current_kw: 250000.0`（受電方向 = 系統からの受電 250,000 kW）。ポンプ運転計画を `baseline_kw: 250000.0` とする待機指令（`sku: null`、`delta_kw: 0.0`）が実行中で、`baseline_kw: 250000.0` はその値。揚水発電所は発電/ポンプ運転で双方向の `current_kw` を取りうる稀有な generator。
 
 #### B.2.10 蓄電池 FCR 応動中（battery、fcr_active=1）
 
@@ -566,9 +580,10 @@ LNG 火力（`generator_kind: "thermal"`）が FCR で双方向応動中の例�
 ```
 
 > **応動状態の解釈**:
-> - `active_sku: "fcr"` = FCR 約定時間帯にあること（応札中）
+>
+> - `active_sku: "fcr"` = FCR 約定時間帯にあること（約定中）
 > - `fcr_active: 1` = EMS制御装置の自立運転モードが有効（周波数偏差応動可能）
-> - `fcr_response_kw: 1999` = 約定中の応動可能量（±1999 kW）
+> - `fcr_response_kw: 1999.0` = 約定中の応動可能量（±1999 kW）
 > - `current_kw: -45.2` = 現時点で周波数偏差に応じて微小放電中（実応動、応動レンジ内）
 
 #### B.2.11 需要家 DR 非応動中（consumer、dr_active=0）
@@ -604,7 +619,7 @@ LNG 火力（`generator_kind: "thermal"`）が FCR で双方向応動中の例�
 }
 ```
 
-> **DR 非応動時の振る舞い**: `dr_active: 0`、`dr_target_reduction_kw / dr_actual_reduction_kw / active_sku` はすべて `null`。`baseline_kw: 0.0` は当該 30 分スロットのベースライン値が `/baseline` に未登録の場合（[§9.6](ems-openapi-v2.md#96-ベースライン管理-baseline) 参照）。
+> **DR 非応動時の振る舞い**: `dr_active: 0`、`dr_target_reduction_kw / dr_actual_reduction_kw / active_sku` はすべて `null`。`baseline_kw: 0.0` は当該 30 分スロットのベースライン値が `/baseline` に未登録の場合（[説明書 §9.6](ems-openapi-v2.md#96-ベースライン管理-baseline) 参照）。
 
 #### B.2.12 status=9（out of service、battery）
 
@@ -671,7 +686,7 @@ Authorization: Bearer {access_token}
     "non_firm_connection": false
   },
   "site_constraints": {
-    "voltage_class": "extra_high",
+    "voltage_class": "high",
     "measurement_point": "grid",
     "site_import_max_kw": 1999.0,
     "site_export_max_kw": 1999.0
@@ -693,7 +708,7 @@ Authorization: Bearer {access_token}
 }
 ```
 
-> **計測点**: 本サンプルは受電点（`"grid"`）。機器点（`"device"`）の選択可否は制度・運用ルールに基づき EMS運用担当が審査（[§3.6](ems-openapi-v2.md#36-計測点受電点--機器点) 参照）。
+> **計測点**: 本サンプルは受電点（`"grid"`）。機器点（`"device"`）の選択可否は制度・運用ルールに基づき EMS運用担当が審査（[説明書 §3.6](ems-openapi-v2.md#36-計測点受電点--機器点) 参照）。
 
 #### B.3.2 発電所（generator、PV、FIP・ノンファーム）
 
@@ -908,7 +923,7 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
 
 ### B.4 `/control/active_power`
 
-> 本付録のサンプルはすべて `type: "schedule"` 形式です（`type: "immediate"` は v2.3 で廃止）。`components.length ≥ 2` のサイトへの指令はすべてサイトレベル制御です（`component_id` 指定の指令は v2.3 で廃止）。
+> 本節のサンプルはすべて `type: "schedule"` 形式です（`type: "immediate"` は v2.3 で廃止）。`components.length ≥ 2` のサイトへの指令はすべてサイトレベル制御です（`component_id` 指定の指令は v2.3 で廃止）。レスポンス例では、その例に関係しない `null` のフィールド（`contracted_kw` / `compound_breakdown` / `site_kw` / `fcr_response_kw` など）を省略しています（`sku` の `null` は表示しています。`dispatched_components` の中も、その例に関係しない `null` の `fcr_response_kw` は省略しています）。
 
 #### B.4.1 蓄電所 FCR スケジュール登録（リクエスト/レスポンス）
 
@@ -919,13 +934,13 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
   "type": "schedule",
   "fcr_response_kw": 1999.0,
   "baseline_kw": 0.0,
-  "start_time": "2025-06-13T14:00:00Z",
-  "end_time": "2025-06-13T16:00:00Z",
+  "start_time": "2025-06-13T12:00:00Z",
+  "end_time": "2025-06-13T15:00:00Z",
   "sku": "fcr"
 }
 ```
 
-> FCR の `fcr_response_kw` は **応動可能量（双方向幅、絶対値。0 より大きい値）**。応動レンジは `baseline ± fcr_response_kw = -1999 〜 +1999 kW`。
+> FCR の `fcr_response_kw` は **応動可能量（双方向幅、絶対値。0 より大きい値）**。応動レンジは `baseline_kw ± fcr_response_kw` = −1999.0 〜 +1999.0 kW。時間帯は需給調整市場の商品ブロック（3 時間）に合わせ、12:00〜15:00 としている。
 
 レスポンス:
 
@@ -938,8 +953,8 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
   "fcr_response_kw": 1999.0,
   "baseline_kw": 0.0,
   "sku": "fcr",
-  "start_time": "2025-06-13T14:00:00Z",
-  "end_time": "2025-06-13T16:00:00Z",
+  "start_time": "2025-06-13T12:00:00Z",
+  "end_time": "2025-06-13T15:00:00Z",
   "timestamp": "2025-06-13T10:30:00Z"
 }
 ```
@@ -959,7 +974,7 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
 }
 ```
 
-> baseline_kw: -1500（計画発電 1500 kW 送電）に対し、時間前市場で売電量を 700 kW 減らした結果を delta_kw: +700 で指令 → 連系点目標 = -800 kW（800 kW 送電に縮退）。このサイトの `marketable` は `jepx-da` / `jepx-ttv`（B.3.2）。`jepx-da` の約定分は計画発電量（`baseline_kw: -1500`）として扱っている（[説明書 §10.2](ems-openapi-v2.md#102-jepx-スポット市場jepx-da前日約定)）。この例では 13:00〜14:00 に `jepx-da` のスケジュールを登録していない（登録済みの場合は後勝ちで上書きし、時間帯が完全一致すれば `schedule_id` を継承する。[説明書 §9.5.1](ems-openapi-v2.md#951-スケジュール重複時の動作後勝ちルール)）。
+> `baseline_kw: -1500.0`（計画発電 1500 kW 送電）に対し、時間前市場で売電量を 700 kW 減らした結果を `delta_kw: 700.0` で指令 → 連系点目標 = −800 kW（800 kW 送電に縮退）。このサイトの `marketable` は `jepx-da` / `jepx-ttv`（B.3.2）。`jepx-da` の約定分は計画発電量（`baseline_kw: -1500.0`）として扱っている（[説明書 §10.2](ems-openapi-v2.md#102-jepx-スポット市場jepx-da前日約定)）。この例では 13:00〜14:00 に `jepx-da` のスケジュールを登録していない（登録済みの場合は後勝ちで上書きし、時間帯が完全一致すれば `schedule_id` を継承する。[説明書 §9.5.1](ems-openapi-v2.md#951-スケジュール重複時の動作後勝ちルール)）。
 
 レスポンス:
 
@@ -978,7 +993,7 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
 }
 ```
 
-#### B.4.3 需要家 DR スケジュール（市場約定量を `delta_kw` で指令）
+#### B.4.3 需要家 DR スケジュール（削減量を `delta_kw` で指令）
 
 リクエスト:
 
@@ -1009,11 +1024,11 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
 }
 ```
 
-> `delta_kw: -200` で「200kW 削減」を表現（baseline 1000 + delta_kw -200 = 連系点目標 800kW）。consumer 単機サイトでは `baseline_kw` を指定しても無視され、開始時刻を含む 30 分スロットの `/baseline` 登録値（この例では 1000 kW）がレスポンスの `baseline_kw` になる。
+> `delta_kw: -200.0` で「200 kW 削減」を表現（`baseline_kw` 1000.0 + `delta_kw` −200.0 = 連系点目標 800 kW）。consumer 単機サイトでは `baseline_kw` を指定しても無視され、開始時刻を含む 30 分スロットの `/baseline` 登録値（この例では 1000 kW）がレスポンスの `baseline_kw` になる。
 
 #### B.4.4 複数 component サイトの `delta_kw` 指令（サイトレベル）
 
-`components.length ≥ 2` のサイト（仕様は B.3.6）でも、指令はサイト全体（連系点）の目標として指定する。各 component への配分は EMS が行い、`dispatched_components` で返却される。
+`components.length ≥ 2` のサイト（仕様は B.3.6）でも、指令はサイト全体（連系点）の目標として指定する。各 component への配分は EMS が行い、`dispatched_components` で返却される。この例は、三次調整力①の TSO の指令（到達時刻 14:30、提供期間の終了 15:00）を 14:10 に受けて、指令値を登録するもの（暫定スケジュールを登録していないサイトの例。暫定スケジュールからの流れは [B.4.10](#b410-暫定スケジュールの登録と指令による上書きrrcontracted_kw)）。
 
 リクエスト:
 
@@ -1022,8 +1037,8 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
   "type": "schedule",
   "delta_kw": -300.0,
   "baseline_kw": 0.0,
-  "start_time": "2025-06-13T15:00:00Z",
-  "end_time": "2025-06-13T15:30:00Z",
+  "start_time": "2025-06-13T14:30:00Z",
+  "end_time": "2025-06-13T15:00:00Z",
   "sku": "rr"
 }
 ```
@@ -1039,20 +1054,22 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
   "delta_kw": -300.0,
   "baseline_kw": 0.0,
   "sku": "rr",
-  "start_time": "2025-06-13T15:00:00Z",
-  "end_time": "2025-06-13T15:30:00Z",
+  "start_time": "2025-06-13T14:30:00Z",
+  "end_time": "2025-06-13T15:00:00Z",
   "dispatched_components": [
     { "component_id": "bat-1", "component_type": "battery", "delta_kw": -200.0, "dispatch_status": "pending" },
     { "component_id": "pv-1", "component_type": "generator", "delta_kw": 0.0, "dispatch_status": "skipped_incompatible" },
     { "component_id": "load-1", "component_type": "consumer", "delta_kw": -100.0, "dispatch_status": "pending" }
   ],
-  "timestamp": "2025-06-13T10:30:00Z"
+  "timestamp": "2025-06-13T14:10:00Z"
 }
 ```
 
 > PV（`pv-1`）は `rr` 非対応のため配分対象外（[説明書 §7.3](ems-openapi-v2.md#73-sku--generator_kind-対応表)）。負荷（`load-1`）は DR 仕様（最小削減量 100 kW、最小継続時間 30 分）を満たす範囲で配分される（`/baseline` の登録・クールダウンを含め、配分の可否は実行時に確定する）。`dispatched_components` は登録時点の予定値。`baseline_kw` は連系点の基準値（consumer の需要分を含むサイト全体の値）で、この例では負荷と PV 発電が相殺して 0 kW の想定（[説明書 §9.4](ems-openapi-v2.md#94-有効電力制御-controlactive_power)）。
 
 #### B.4.5 サイトレベルスケジュール（`site_kw` 指令）
+
+連系点の目標を絶対値（`site_kw`）で指定する運用指令（`sku: null`）の例（[B.4.4](#b44-複数-component-サイトの-delta_kw-指令サイトレベル) とは別の日（2025-06-14）の例）。
 
 リクエスト:
 
@@ -1061,9 +1078,9 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
   "type": "schedule",
   "site_kw": -500.0,
   "baseline_kw": 0.0,
-  "start_time": "2025-06-13T14:00:00Z",
-  "end_time": "2025-06-13T14:30:00Z",
-  "sku": "frr"
+  "start_time": "2025-06-14T14:00:00Z",
+  "end_time": "2025-06-14T14:30:00Z",
+  "sku": null
 }
 ```
 
@@ -1077,9 +1094,9 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
   "schedule_id": "sch_030",
   "site_kw": -500.0,
   "baseline_kw": 0.0,
-  "sku": "frr",
-  "start_time": "2025-06-13T14:00:00Z",
-  "end_time": "2025-06-13T14:30:00Z",
+  "sku": null,
+  "start_time": "2025-06-14T14:00:00Z",
+  "end_time": "2025-06-14T14:30:00Z",
   "dispatched_components": [
     { "component_id": "bat-1", "component_type": "battery", "delta_kw": -500.0, "dispatch_status": "pending" },
     { "component_id": "pv-1", "component_type": "generator", "delta_kw": 0.0, "dispatch_status": "skipped_incompatible" },
@@ -1088,6 +1105,8 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
   "timestamp": "2025-06-13T10:30:00Z"
 }
 ```
+
+> `site_kw: -500.0` は、`baseline_kw: 0.0` からの差（−500 kW。送電を増やす方向）として各 component に配分される。PV（`pv-1`）は変動電源で、増出力の指令に対応できないため配分対象外（`skipped_incompatible`。[説明書 §9.4](ems-openapi-v2.md#サイトレベル制御の配分結果)）。この例では全量を蓄電池（`bat-1`）の放電に配分し、負荷（`load-1`）は配分対象だが配分量が 0 kW のため `pending`（`delta_kw: 0.0`）となる。`dispatched_components` は登録時点の予定値。
 
 #### B.4.6 status=9 のリソースに schedule 登録（警告付き 200）
 
@@ -1098,8 +1117,8 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
   "type": "schedule",
   "fcr_response_kw": 1999.0,
   "baseline_kw": 0.0,
-  "start_time": "2025-06-14T14:00:00Z",
-  "end_time": "2025-06-14T16:00:00Z",
+  "start_time": "2025-06-14T12:00:00Z",
+  "end_time": "2025-06-14T15:00:00Z",
   "sku": "fcr"
 }
 ```
@@ -1115,8 +1134,8 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
   "baseline_kw": 0.0,
   "sku": "fcr",
   "schedule_id": "sch_002",
-  "start_time": "2025-06-14T14:00:00Z",
-  "end_time": "2025-06-14T16:00:00Z",
+  "start_time": "2025-06-14T12:00:00Z",
+  "end_time": "2025-06-14T15:00:00Z",
   "warning": "system_out_of_service",
   "timestamp": "2025-06-13T11:30:00Z"
 }
@@ -1124,13 +1143,13 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
 
 #### B.4.7 実行中の指令を待機に切り替える（待機指令による上書き）
 
-前提（15:20:30 時点の蓄電所のスケジュール。いずれも `sku: "rr"`）: 14:00〜18:00 の `sch_101`（`delta_kw: -1000`）に 15:00〜17:00 の `sch_110`（`delta_kw: -1500`）を後勝ちで登録し、`sch_101` が 14:00〜15:00（`sch_101`）と 17:00〜18:00（`sch_111`）に分割されている状態（2025-06-20 の例。この時間帯にはほかのスケジュールはない前提）。
+前提（15:20:30 時点の蓄電所のスケジュール。いずれも `sku: null` の運用指令）: 14:00〜18:00 の `sch_101`（`delta_kw: -1000.0`）に 15:00〜17:00 の `sch_110`（`delta_kw: -1500.0`）を後勝ちで登録し、`sch_101` が 14:00〜15:00（`sch_101`）と 17:00〜18:00（`sch_111`）に分割されている状態（2025-06-20 の例。この時間帯にはほかのスケジュールはない前提）。
 
 | schedule_id | 時間帯 | `delta_kw` | 状態 |
 |---|---|---|---|
-| `sch_101` | 14:00〜15:00 | -1000 | 完了済み |
-| `sch_110` | 15:00〜17:00 | -1500 | 実行中 |
-| `sch_111` | 17:00〜18:00 | -1000 | 予定（分割で発番）|
+| `sch_101` | 14:00〜15:00 | -1000.0 | 完了済み |
+| `sch_110` | 15:00〜17:00 | -1500.0 | 実行中 |
+| `sch_111` | 17:00〜18:00 | -1000.0 | 予定（分割で発番）|
 
 15:22〜18:00 を待機（`baseline_kw` を目標に運転）に切り替えるため、待機指令を 18:00 まで登録する（[説明書 §10.7](ems-openapi-v2.md#107-非市場応札の運用指令sku-null)）。指令をなくして自律運転に戻す場合は、待機指令ではなく DELETE で取り消す（[B.5.7](#b57-delete-実行中の指令の取り消し時間帯指定)）。
 
@@ -1173,7 +1192,7 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
 
 #### B.4.8 複数 component サイトの FCR 指令（サイトレベル）
 
-`components.length ≥ 2` のサイト（仕様は B.3.6）への FCR 指令。FCR 応動可能量はサイト全体の `fcr_response_kw` で指定し、各 component への配分は `dispatched_components[].fcr_response_kw` で返却される。
+`components.length ≥ 2` のサイト（仕様は B.3.6）への FCR 指令。FCR 応動可能量はサイト全体の `fcr_response_kw` で指定し、各 component への配分は `dispatched_components[].fcr_response_kw` で返却される。時間帯は商品ブロック（3 時間）の 15:00〜18:00（[B.4.4](#b44-複数-component-サイトの-delta_kw-指令サイトレベル) の `sch_031`（14:30〜15:00）の直後で、重ならない）。
 
 リクエスト:
 
@@ -1182,8 +1201,8 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
   "type": "schedule",
   "fcr_response_kw": 1000.0,
   "baseline_kw": 0.0,
-  "start_time": "2025-06-13T16:00:00Z",
-  "end_time": "2025-06-13T17:00:00Z",
+  "start_time": "2025-06-13T15:00:00Z",
+  "end_time": "2025-06-13T18:00:00Z",
   "sku": "fcr"
 }
 ```
@@ -1199,8 +1218,8 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
   "fcr_response_kw": 1000.0,
   "baseline_kw": 0.0,
   "sku": "fcr",
-  "start_time": "2025-06-13T16:00:00Z",
-  "end_time": "2025-06-13T17:00:00Z",
+  "start_time": "2025-06-13T15:00:00Z",
+  "end_time": "2025-06-13T18:00:00Z",
   "dispatched_components": [
     { "component_id": "bat-1", "component_type": "battery", "delta_kw": null, "fcr_response_kw": 1000.0, "dispatch_status": "pending" },
     { "component_id": "pv-1", "component_type": "generator", "delta_kw": null, "fcr_response_kw": 0.0, "dispatch_status": "skipped_incompatible" },
@@ -1252,9 +1271,135 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
 
 > `/baseline` に 2025-06-16T05:00 のスロットの連系点の受電の基準値 600 kW が登録済みの想定。リクエストの `baseline_kw` は指定しても無視され、レスポンスの `baseline_kw` は POST 時点の登録値（600.0）になる。連系点目標は 600 + (−300) = 300 kW（受電）。battery（`bat-1`）は放電による負荷補填として 200 kW（連系点の受電が 0 を下回らない範囲）、負荷（`load-1`）は DR 仕様（最小削減量 100 kW、最小継続時間 30 分）を満たす 100 kW を分担する。PV（`pv-1`）は `negawatt-spot` の対象外。DR 履行量は連系点で評価される（[説明書 §9.6.5](ems-openapi-v2.md#965-dr-履行評価への接続)）。
 
+#### B.4.10 暫定スケジュールの登録と指令による上書き（`rr`、`contracted_kw`）
+
+蓄電所が三次調整力①を 1,000 kW 落札した例（提供期間は 2025-06-21 の 12:00〜15:00。[説明書 §10.5](ems-openapi-v2.md#105-二次三次調整力s-frr--frr--rr--rr-fit)）。
+
+(1) 落札後: 暫定スケジュールを `delta_kw: 0.0` で登録し、約定量を `contracted_kw` で渡す。
+
+リクエスト:
+
+```json
+{
+  "type": "schedule",
+  "sku": "rr",
+  "delta_kw": 0.0,
+  "contracted_kw": -1000.0,
+  "baseline_kw": 0.0,
+  "start_time": "2025-06-21T12:00:00Z",
+  "end_time": "2025-06-21T15:00:00Z"
+}
+```
+
+レスポンス:
+
+```json
+{
+  "ems_id": "a1b2c3d4e5f6789012345678901234ab",
+  "message": "Schedule registered successfully",
+  "control_type": "schedule",
+  "schedule_id": "sch_120",
+  "delta_kw": 0.0,
+  "contracted_kw": -1000.0,
+  "baseline_kw": 0.0,
+  "sku": "rr",
+  "start_time": "2025-06-21T12:00:00Z",
+  "end_time": "2025-06-21T15:00:00Z",
+  "timestamp": "2025-06-20T08:00:00Z"
+}
+```
+
+> 指令を受けるまでは `baseline_kw` を目標に運転する（指令量 0）。EMS は、約定量 1,000 kW 分の放電の容量を維持する。暫定スケジュールを落札量（`delta_kw: -1000.0`）で登録すると、指令を受ける前から 1,000 kW を放電する。
+
+(2) 当日: 提供期間の最初の指令（到達時刻 12:15）はなく（指令量 0）、TSO から 12:55 に、到達時刻 13:15・指令値 600 kW の指令を受けた。指令値で上書きする。
+
+リクエスト（12:56 に送信）:
+
+```json
+{
+  "type": "schedule",
+  "sku": "rr",
+  "delta_kw": -600.0,
+  "contracted_kw": -1000.0,
+  "baseline_kw": 0.0,
+  "start_time": "2025-06-21T13:15:00Z",
+  "end_time": "2025-06-21T15:00:00Z"
+}
+```
+
+レスポンス:
+
+```json
+{
+  "ems_id": "a1b2c3d4e5f6789012345678901234ab",
+  "message": "Schedule registered successfully",
+  "control_type": "schedule",
+  "schedule_id": "sch_121",
+  "delta_kw": -600.0,
+  "contracted_kw": -1000.0,
+  "baseline_kw": 0.0,
+  "sku": "rr",
+  "start_time": "2025-06-21T13:15:00Z",
+  "end_time": "2025-06-21T15:00:00Z",
+  "affected_schedules": [
+    { "schedule_id": "sch_120", "action": "split",   "start_time": "2025-06-21T12:00:00Z", "end_time": "2025-06-21T13:15:00Z" },
+    { "schedule_id": "sch_121", "action": "created", "start_time": "2025-06-21T13:15:00Z", "end_time": "2025-06-21T15:00:00Z" }
+  ],
+  "timestamp": "2025-06-21T12:56:00Z"
+}
+```
+
+> `start_time` は指令の到達時刻、`end_time` は提供期間の終了時刻（15:00）とする。次の指令を受けたら、同じ形で上書きする（次の指令を受けるまで `delta_kw: 0.0` に戻さない）。上書きの POST は `contracted_kw` を引き継がないので、上書きのたびに指定する。暫定スケジュール `sch_120` は 13:15 までの部分（既存 ID）が残る。
+
+#### B.4.11 一次が最大の複合商品（`compound`、`compound_breakdown`）
+
+蓄電所が複合商品（一次調整力 1,500 kW、三次調整力① 1,000 kW）を落札した例（提供期間は 2025-06-22 の 12:00〜15:00）。複合 ΔkW 約定量は max(1,500, 1,000) = 1,500 kW（[説明書 §7.4](ems-openapi-v2.md#74-複合商品-compound)）。落札後に、暫定スケジュールを `delta_kw: 0.0` で登録する。
+
+リクエスト:
+
+```json
+{
+  "type": "schedule",
+  "sku": "compound",
+  "delta_kw": 0.0,
+  "fcr_response_kw": 1500.0,
+  "compound_breakdown": {
+    "fcr_response_kw": 1500.0,
+    "rr": -1000.0
+  },
+  "baseline_kw": 0.0,
+  "start_time": "2025-06-22T12:00:00Z",
+  "end_time": "2025-06-22T15:00:00Z"
+}
+```
+
+レスポンス:
+
+```json
+{
+  "ems_id": "a1b2c3d4e5f6789012345678901234ab",
+  "message": "Schedule registered successfully",
+  "control_type": "schedule",
+  "schedule_id": "sch_130",
+  "delta_kw": 0.0,
+  "fcr_response_kw": 1500.0,
+  "compound_breakdown": {
+    "fcr_response_kw": 1500.0,
+    "rr": -1000.0
+  },
+  "baseline_kw": 0.0,
+  "sku": "compound",
+  "start_time": "2025-06-22T12:00:00Z",
+  "end_time": "2025-06-22T15:00:00Z",
+  "timestamp": "2025-06-21T08:00:00Z"
+}
+```
+
+> `delta_kw: 0.0` の間は、一次調整力だけが `baseline_kw ± 1500.0` kW の範囲で応動する。三次調整力①の指令を受けたら、`delta_kw` に指令値（約定量と同じ量の指令なら `-1000.0`）を指定して上書きする（`fcr_response_kw` と `compound_breakdown` も指定し直す）。このとき `fcr_response_kw`（1500.0）は `|delta_kw|`（1000.0）を超えるが、v2.4 では受け付ける（v2.3 までは 400）。`compound_breakdown` は任意で、省略した場合は `|delta_kw|` と `fcr_response_kw` の大きいほうを複合 ΔkW 約定量とみなす。
+
 ### B.5 `/control/active_power/schedules`
 
-> GET / DELETE エンドポイントのため、リクエストは URL + クエリパラメータのみ（リクエストボディなし）。B.5.2〜B.5.5 の GET のリクエストは B.5.1 と同じ（`start_time_from=2025-06-13T00:00:00Z&start_time_to=2025-07-13T00:00:00Z`）。
+> GET / DELETE エンドポイントのため、リクエストは URL + クエリパラメータのみ（リクエストボディなし）。B.5.2〜B.5.5 の GET のリクエストは B.5.1 と同じ（`start_time_from=2025-06-13T00:00:00Z&start_time_to=2025-07-13T00:00:00Z`）。一覧の例では、その例に関係しない `null` のフィールド（`contracted_kw` / `compound_breakdown` / `cancelled_at` など）を省略しています。
 
 #### B.5.1 GET 蓄電所
 
@@ -1265,7 +1410,7 @@ GET /v2/ems/{id}/control/active_power/schedules?start_time_from=2025-06-13T00:00
 Authorization: Bearer {access_token}
 ```
 
-レスポンス（`sch_000` は [B.2.1](#b21-蓄電所battery) の時点で実行中の運用指令、`sch_001` は [B.4.1](#b41-蓄電所-fcr-スケジュール登録リクエストレスポンス)、`sch_002` は [B.4.6](#b46-status9-のリソースに-schedule-登録警告付き-200) で登録したもの）:
+レスポンス（`sch_000` は [B.2.1](#b21-蓄電所battery) の時点で実行中の運用指令、`sch_001` は [B.4.1](#b41-蓄電所-fcr-スケジュール登録リクエストレスポンス)、`sch_002` は [B.4.6](#b46-status9-のリソースに-schedule-登録警告付き-200) で登録したもの。`sch_003` は二次調整力②の暫定スケジュールで、落札後に `delta_kw: 0.0` で登録し、約定量を `contracted_kw` で渡したもの（[説明書 §10.5](ems-openapi-v2.md#105-二次三次調整力s-frr--frr--rr--rr-fit)））:
 
 ```json
 {
@@ -1282,8 +1427,8 @@ Authorization: Bearer {access_token}
     },
     {
       "schedule_id": "sch_001",
-      "start_time": "2025-06-13T14:00:00Z",
-      "end_time": "2025-06-13T16:00:00Z",
+      "start_time": "2025-06-13T12:00:00Z",
+      "end_time": "2025-06-13T15:00:00Z",
       "fcr_response_kw": 1999.0,
       "baseline_kw": 0.0,
       "sku": "fcr",
@@ -1291,17 +1436,18 @@ Authorization: Bearer {access_token}
     },
     {
       "schedule_id": "sch_003",
-      "start_time": "2025-06-13T20:00:00Z",
-      "end_time": "2025-06-13T20:30:00Z",
-      "delta_kw": -1500.0,
+      "start_time": "2025-06-13T18:00:00Z",
+      "end_time": "2025-06-13T21:00:00Z",
+      "delta_kw": 0.0,
+      "contracted_kw": -1500.0,
       "baseline_kw": 0.0,
       "sku": "frr",
       "created_at": "2025-06-13T11:45:00Z"
     },
     {
       "schedule_id": "sch_002",
-      "start_time": "2025-06-14T14:00:00Z",
-      "end_time": "2025-06-14T16:00:00Z",
+      "start_time": "2025-06-14T12:00:00Z",
+      "end_time": "2025-06-14T15:00:00Z",
       "fcr_response_kw": 1999.0,
       "baseline_kw": 0.0,
       "sku": "fcr",
@@ -1372,33 +1518,33 @@ Authorization: Bearer {access_token}
   "ems_id": "d4e5f6789012345678901234abcdef01",
   "schedules": [
     {
-      "schedule_id": "sch_030",
-      "scope": "site",
-      "start_time": "2025-06-13T14:00:00Z",
-      "end_time": "2025-06-13T14:30:00Z",
-      "site_kw": -500.0,
-      "baseline_kw": 0.0,
-      "sku": "frr",
-      "created_at": "2025-06-13T10:30:00Z"
-    },
-    {
       "schedule_id": "sch_031",
       "scope": "site",
-      "start_time": "2025-06-13T15:00:00Z",
-      "end_time": "2025-06-13T15:30:00Z",
+      "start_time": "2025-06-13T14:30:00Z",
+      "end_time": "2025-06-13T15:00:00Z",
       "delta_kw": -300.0,
       "baseline_kw": 0.0,
       "sku": "rr",
-      "created_at": "2025-06-13T10:30:00Z"
+      "created_at": "2025-06-13T14:10:00Z"
     },
     {
       "schedule_id": "sch_032",
       "scope": "site",
-      "start_time": "2025-06-13T16:00:00Z",
-      "end_time": "2025-06-13T17:00:00Z",
+      "start_time": "2025-06-13T15:00:00Z",
+      "end_time": "2025-06-13T18:00:00Z",
       "fcr_response_kw": 1000.0,
       "baseline_kw": 0.0,
       "sku": "fcr",
+      "created_at": "2025-06-13T10:30:00Z"
+    },
+    {
+      "schedule_id": "sch_030",
+      "scope": "site",
+      "start_time": "2025-06-14T14:00:00Z",
+      "end_time": "2025-06-14T14:30:00Z",
+      "site_kw": -500.0,
+      "baseline_kw": 0.0,
+      "sku": null,
       "created_at": "2025-06-13T10:30:00Z"
     },
     {
@@ -1412,7 +1558,7 @@ Authorization: Bearer {access_token}
       "created_at": "2025-06-13T10:30:00Z"
     }
   ],
-  "timestamp": "2025-06-13T10:30:00Z"
+  "timestamp": "2025-06-13T14:15:00Z"
 }
 ```
 
@@ -1426,8 +1572,8 @@ FCR スケジュールは `delta_kw` ではなく `fcr_response_kw` で返却さ
   "schedules": [
     {
       "schedule_id": "sch_001",
-      "start_time": "2025-06-13T14:00:00Z",
-      "end_time": "2025-06-13T16:00:00Z",
+      "start_time": "2025-06-13T12:00:00Z",
+      "end_time": "2025-06-13T15:00:00Z",
       "fcr_response_kw": 1999.0,
       "baseline_kw": 0.0,
       "sku": "fcr",
@@ -1455,7 +1601,7 @@ Authorization: Bearer {access_token}
   "message": "Schedule cancelled successfully",
   "schedule_id": "sch_002",
   "affected_schedules": [
-    { "schedule_id": "sch_002", "action": "deleted", "start_time": "2025-06-14T14:00:00Z", "end_time": "2025-06-14T16:00:00Z" }
+    { "schedule_id": "sch_002", "action": "deleted", "start_time": "2025-06-14T12:00:00Z", "end_time": "2025-06-14T15:00:00Z" }
   ],
   "timestamp": "2025-06-13T12:30:00Z"
 }
@@ -1501,7 +1647,7 @@ Authorization: Bearer {access_token}
     "error_type": "schedule_not_deletable",
     "details": "Schedule has already ended and cannot be cancelled",
     "schedule_id": "sch_001",
-    "end_time": "2025-06-13T16:00:00Z",
+    "end_time": "2025-06-13T15:00:00Z",
     "current_time": "2025-06-13T16:30:00Z"
   },
   "timestamp": "2025-06-13T16:30:00Z"
@@ -1543,7 +1689,7 @@ Authorization: Bearer {access_token}
       "end_time": "2025-06-20T15:00:00Z",
       "delta_kw": -1000.0,
       "baseline_kw": 0.0,
-      "sku": "rr",
+      "sku": null,
       "created_at": "2025-06-19T10:30:00Z",
       "cancelled_at": null
     },
@@ -1553,7 +1699,7 @@ Authorization: Bearer {access_token}
       "end_time": "2025-06-20T15:22:00Z",
       "delta_kw": -1500.0,
       "baseline_kw": 0.0,
-      "sku": "rr",
+      "sku": null,
       "created_at": "2025-06-20T09:00:00Z",
       "cancelled_at": "2025-06-20T15:20:30Z"
     }
@@ -1564,7 +1710,7 @@ Authorization: Bearer {access_token}
 
 ### B.6 `/baseline`
 
-#### B.6.1 POST `/baseline` — 一括登録（48 スロット = 1 日分）
+#### B.6.1 POST `/baseline` — 一括登録
 
 リクエスト:
 
@@ -1579,7 +1725,7 @@ Authorization: Bearer {access_token}
 }
 ```
 
-> 紙面の都合で 3 スロットのみ表示。実運用では 48 スロット（1 日分）一括登録が典型。
+> この例は 3 スロットだけを登録している（B.6.3 の取得結果、B.10.4 の未登録のスロットと対応）。実運用では 48 スロット（1 日分）の一括登録が典型。
 
 レスポンス:
 
@@ -1629,7 +1775,8 @@ DR 実施時間 2026-05-15 00:00〜01:00 UTC（JST 09:00〜10:00）について�
 リクエスト:
 
 ```
-GET /baseline?start_time=2026-05-15T00:00:00Z&end_time=2026-05-15T02:00:00Z
+GET /v2/ems/{id}/baseline?start_time=2026-05-15T00:00:00Z&end_time=2026-05-15T02:00:00Z
+Authorization: Bearer {access_token}
 ```
 
 レスポンス:
@@ -1674,7 +1821,7 @@ GET /baseline?start_time=2026-05-15T00:00:00Z&end_time=2026-05-15T02:00:00Z
     "parameter": "baselines[0].start_time",
     "received_value": "2026-05-15T00:15:00Z"
   },
-  "timestamp": "2026-05-15T08:30:00Z"
+  "timestamp": "2026-05-14T12:00:00Z"
 }
 ```
 
@@ -1701,7 +1848,7 @@ GET /baseline?start_time=2026-05-15T00:00:00Z&end_time=2026-05-15T02:00:00Z
 
 > リクエスト形式は全リソース種別で共通です（後述）。レスポンスは `components[]` 構成に応じて返却フィールドが変動します。
 
-> **サンプル中の `data[]` 要素数について**: 以下の各サンプルは紙面の都合で 1〜数要素のみ示しています。実運用では `(end_time - start_time) / interval_seconds` 個の要素が返却されます（例: 24 時間 × 60 秒間隔 = 1,440 要素、上限 44,640 要素）。タイムスタンプは `interval_seconds` 間隔で連続するのが原則ですが、欠損時刻は省略されます（[§9.7 取得最大データ件数](ems-openapi-v2.md#97-瞬時電力履歴-measurementsactive_power) 参照）。
+> **サンプル中の `data[]` 要素数について**: 以下の各サンプルは紙面の都合で 1〜数要素のみ示しています。実運用では `(end_time - start_time) / interval_seconds` 個の要素が返却されます（例: 24 時間 × 60 秒間隔 = 1,440 要素、上限 44,640 要素）。タイムスタンプは `interval_seconds` 間隔で連続するのが原則ですが、計測欠損の時刻のレコードは含まれません（[§9.7 瞬時電力履歴 `/measurements/active_power`](ems-openapi-v2.md#97-瞬時電力履歴-measurementsactive_power) 参照）。
 
 #### B.7.1 蓄電所（battery）
 
@@ -1819,7 +1966,7 @@ GET /baseline?start_time=2026-05-15T00:00:00Z&end_time=2026-05-15T02:00:00Z
 }
 ```
 
-> **generator の `delta_kw` 解釈**: `baseline_kw: -1500`（計画発電 1500kW 送電）に対し `current_kw: -1230.5`（実発電 1230.5kW 送電）。`delta_kw = current_kw - baseline_kw = +269.5`（発電抑制方向）。指令量（`dispatched_delta_kw: 270.0`）と整合する。
+> **generator の `delta_kw` 解釈**: `baseline_kw: -1500.0`（計画発電 1500 kW 送電）に対し `current_kw: -1230.5`（実発電 1230.5kW 送電）。`delta_kw = current_kw - baseline_kw = +269.5`（発電抑制方向）。指令量（`dispatched_delta_kw: 270.0`）と整合する。
 
 #### B.7.3 火力発電所（generator、thermal、FCR応動中）
 
@@ -1881,7 +2028,7 @@ LNG 火力発電所が `sku: "fcr"` で約定中、周波数偏差に応じて�
 }
 ```
 
-> **解釈**: 計画発電量 100,000 kW（baseline_kw: -100000）に対し、周波数偏差に追従して ±300 kW 以内で増減（応動レンジ ±30,000 kW のごく一部を使用）。FCR は単方向Δでなく `fcr_response_kw` で約定容量を表現。
+> **解釈**: 計画発電量 100,000 kW（`baseline_kw: -100000.0`）に対し、周波数偏差に追従して ±500 kW 以内で増減（応動レンジ ±30,000 kW のごく一部を使用）。FCR は単方向Δでなく `fcr_response_kw` で約定容量を表現。
 
 #### B.7.4 揚水発電所（generator、pumped_storage、ポンプ運転）
 
@@ -1940,7 +2087,7 @@ LNG 火力発電所が `sku: "fcr"` で約定中、周波数偏差に応じて�
 }
 ```
 
-> **解釈**: ポンプ運転計画通り `current_kw: +250000`（受電方向）。`delta_kw: 0`（ベースライン通り、非調整時間帯）。ポンプ運転計画を `baseline_kw` とする待機指令の実行中のため `dispatched_delta_kw: 0.0`（B.2.9 と同じ）。揚水発電所は `current_kw` が正負両方を取る稀有な generator。
+> **解釈**: ポンプ運転計画通り `current_kw: 250000.0`（受電方向）。`delta_kw: 0.0`（ベースライン通り、非調整時間帯）。ポンプ運転計画を `baseline_kw` とする待機指令の実行中のため `dispatched_delta_kw: 0.0`（B.2.9 と同じ）。揚水発電所は `current_kw` が正負両方を取る稀有な generator。
 
 #### B.7.5 需要家（consumer、DR応動中）
 
@@ -2020,7 +2167,7 @@ LNG 火力発電所が `sku: "fcr"` で約定中、周波数偏差に応じて�
 }
 ```
 
-レスポンス:
+レスポンス（`data[]` は紙面の都合で 14:00 の 1 件のみ表示）:
 
 ```json
 {
@@ -2037,9 +2184,9 @@ LNG 火力発電所が `sku: "fcr"` で約定中、周波数偏差に応じて�
       "active_sku": null,
       "actual_frequency": 50.0,
       "components": [
-        { "component_id": "bat-1", "component_type": "battery", "current_kw": -200.0, "soc": 60, "delta_kw": -200.0, "output_control_limit": 100 },
+        { "component_id": "bat-1", "component_type": "battery", "current_kw": -200.0, "baseline_kw": 0.0, "delta_kw": -200.0, "soc": 60, "output_control_limit": 100 },
         { "component_id": "pv-1", "component_type": "generator", "current_kw": -800.0, "baseline_kw": 0.0, "delta_kw": -800.0, "irradiance_w_m2": 720, "output_control_limit": 100 },
-        { "component_id": "load-1", "component_type": "consumer", "current_kw": 1350.5, "dr_active": 0 }
+        { "component_id": "load-1", "component_type": "consumer", "current_kw": 1350.5, "baseline_kw": 0.0, "delta_kw": 1350.5, "dr_active": 0 }
       ],
       "timestamp": "2025-06-12T14:00:00Z"
     }
@@ -2047,6 +2194,8 @@ LNG 火力発電所が `sku: "fcr"` で約定中、周波数偏差に応じて�
   "timestamp": "2025-06-13T10:30:00Z"
 }
 ```
+
+> `components[]` の各要素には、`current_kw` / `baseline_kw` / `delta_kw` と、種別固有の項目（battery: `soc` / `output_control_limit`、generator: `irradiance_w_m2` / `output_control_limit`、consumer: `dr_active`）を格納する（[説明書 §9.7](ems-openapi-v2.md#97-瞬時電力履歴-measurementsactive_power)）。この時刻は実行中のスケジュールがないため、`baseline_kw` はサイト・各 component とも 0.0 で、`delta_kw` は `current_kw` と同じ値になる（各 component の値の合計はサイトの値に一致する）。`null` の項目（`dispatched_delta_kw` / `fcr_response_kw` / `dr_target_reduction_kw` / `dr_actual_reduction_kw` など）は省略している。
 
 ### B.8 `/measurements/energy`
 
@@ -2113,7 +2262,6 @@ LNG 火力発電所が `sku: "fcr"` で約定中、周波数偏差に応じて�
       "baseline_kwh": 38970.0,
       "fip_export_kwh": 38420.0,
       "curtailed_kwh": 1850.0,
-      "fit_curtailed_kwh": 0.0,
       "non_firm_curtailed_kwh": 1600.0,
       "manual_curtailed_kwh": 250.0,
       "imbalance_kwh": -550.0
@@ -2125,7 +2273,7 @@ LNG 火力発電所が `sku: "fcr"` で約定中、周波数偏差に応じて�
 
 #### B.8.3 火力発電所（generator、thermal、需給調整市場応動）
 
-LNG 火力 130MW 機。期間中に FCR 自立応動 + RR 計画指令への応動を実施。
+LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO の指令への応動を実施。
 
 リクエスト:
 
@@ -2154,8 +2302,6 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + RR 計画指令への応�
       "baseline_kwh": 78600000.0,
       "non_subsidized_export_kwh": 78540000.0,
       "curtailed_kwh": 0.0,
-      "fit_curtailed_kwh": 0.0,
-      "non_firm_curtailed_kwh": 0.0,
       "manual_curtailed_kwh": 0.0,
       "imbalance_kwh": -60000.0
     }
@@ -2164,7 +2310,7 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + RR 計画指令への応�
 }
 ```
 
-> **解釈**: 計画発電量 78,600 MWh に対し実発電 78,540 MWh、`imbalance_kwh: -60,000`（計画不足 60 MWh、ペナルティ対象）。`import_kwh: 850` は補機電力等の系統受電。火力電源は FIT/non_firm 制度の抑制対象外（curtailed 系全 0）。
+> **解釈**: 計画発電量 78,600 MWh に対し実発電 78,540 MWh、`imbalance_kwh: -60000.0`（計画不足 60 MWh、ペナルティ対象）。`import_kwh: 850.0` は補機電力等の系統受電。火力電源は FIT/non_firm 制度の抑制対象外（curtailed 系全 0）。
 
 #### B.8.4 揚水発電所（generator、pumped_storage）
 
@@ -2197,8 +2343,6 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + RR 計画指令への応�
       "baseline_kwh": 56000000.0,
       "non_subsidized_export_kwh": 56250000.0,
       "curtailed_kwh": 0.0,
-      "fit_curtailed_kwh": 0.0,
-      "non_firm_curtailed_kwh": 0.0,
       "manual_curtailed_kwh": 0.0,
       "imbalance_kwh": 250000.0
     }
@@ -2207,7 +2351,7 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + RR 計画指令への応�
 }
 ```
 
-> **解釈**: ポンプ運転受電 75,000 MWh に対し発電送電 56,250 MWh（揚水効率 ≈ 75%）。揚水発電所のみ `import_kwh` が大きな値を取る。`imbalance_kwh: +250,000`（計画超過 250 MWh）。
+> **解釈**: ポンプ運転受電 75,000 MWh に対し発電送電 56,250 MWh（揚水効率 ≈ 75%）。揚水発電所のみ `import_kwh` が大きな値を取る。`imbalance_kwh: 250000.0`（計画超過 250 MWh）。
 
 #### B.8.5 需要家（consumer）
 
@@ -2237,6 +2381,8 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + RR 計画指令への応�
       "end_time": "2025-06-13T23:59:59Z",
       "import_kwh": 296400.0,
       "export_kwh": 0.0,
+      "grid_to_load_kwh": 296400.0,
+      "consumption_kwh": 296400.0,
       "baseline_kwh": 311500.0,
       "dr_delivered_kwh": 1520.0
     }
@@ -2245,7 +2391,7 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + RR 計画指令への応�
 }
 ```
 
-> 平均消費 約 950 kW、ベースライン 1,000 kW の需要家（B.2.3）。`dr_delivered_kwh` は DR 発動時間帯（12 回・計 480 分）だけの集計で、平均 190 kW 削減 × 8 時間 = 1,520 kWh（指令 200 kW に対し、B.2.3 / B.7.5 のように実績は指令をやや下回る）。期間全体の `baseline_kwh - import_kwh` とは一致しない（[§9.8](ems-openapi-v2.md#98-電力量履歴-measurementsenergy)）。
+> 平均消費 約 950 kW、ベースライン 約 1,000 kW の需要家（B.2.3）。`dr_delivered_kwh` は DR 発動時間帯（12 回・計 480 分）だけの集計で、30 分コマごとに計算した履行量の合計（この例ではどのコマも受電量が基準を下回り、平均 190 kW 削減 × 8 時間 = 1,520 kWh。12 回の DR は互いに離れた時間帯で、実行した時間の合計 28,800 秒 ÷ 60 = 480 分。指令 200 kW に対し、B.2.3 / B.7.5 のように実績は指令をやや下回る）。期間全体の `baseline_kwh - import_kwh` とは一致しない（[説明書 §9.6.5](ems-openapi-v2.md#965-dr-履行評価への接続) / [説明書 §9.8](ems-openapi-v2.md#98-電力量履歴-measurementsenergy)）。
 
 #### B.8.6 PV+battery+負荷（FIP、余剰送電あり）
 
@@ -2300,6 +2446,8 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + RR 計画指令への応�
           "to_battery_kwh": 22500.0,
           "to_load_kwh": 15000.0,
           "curtailed_kwh": 3000.0,
+          "non_firm_curtailed_kwh": 2600.0,
+          "manual_curtailed_kwh": 400.0,
           "imbalance_kwh": -2250.0
         },
         {
@@ -2316,7 +2464,7 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + RR 計画指令への応�
 }
 ```
 
-> サイトの `baseline_kwh` は連系点の計画（符号付き）の積分。`pv-1` の計画発電量（EMS による配分値）は 69,750 kWh で、`imbalance_kwh: -2250.0` = 実発電 67,500 − 計画 69,750。この期間は consumer component への DR の配分がなかった例（[B.4.4](#b44-複数-component-サイトの-delta_kw-指令サイトレベル) の `load-1` への配分は、実行時に `/baseline` が未登録だったため行われなかった想定）。そのため `dr_dispatched_count` は 0。
+> サイトの `baseline_kwh` は連系点の計画（符号付き）の積分。`pv-1` の計画発電量（EMS による配分値）は 69,750 kWh で、`imbalance_kwh: -2250.0` = 実発電 67,500 − 計画 69,750。`pv-1` の `curtailed_kwh`（3,000 kWh）の理由別の内訳は、ノンファーム連系（B.3.6 の `non_firm_connection: true`）の系統混雑による抑制 2,600 kWh（`non_firm_curtailed_kwh`）と、手動制御による抑制 400 kWh（`manual_curtailed_kwh`）。この期間は consumer component への DR の配分がなかった例（[B.4.4](#b44-複数-component-サイトの-delta_kw-指令サイトレベル) の `load-1` への配分は、実行時に `/baseline` が未登録だったため行われなかった想定）。そのため `dr_dispatched_count` は 0。
 
 #### B.8.7 PV+battery（FIP・発電事業者連系）
 
@@ -2357,6 +2505,7 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + RR 計画指令への応�
           "to_battery_kwh": 20000.0,
           "to_load_kwh": 0.0,
           "curtailed_kwh": 2500.0,
+          "manual_curtailed_kwh": 0.0,
           "imbalance_kwh": -1200.0
         },
         {
@@ -2376,7 +2525,7 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + RR 計画指令への応�
 }
 ```
 
-> サイトの `baseline_kwh` は連系点の計画（符号付き、送電方向は負）の積分。`pv-1` の計画発電量（EMS による配分値）は 71,200 kWh で、`imbalance_kwh: -1200.0` = 実発電 70,000 − 計画 71,200。
+> サイトの `baseline_kwh` は連系点の計画（符号付き、送電方向は負）の積分。`pv-1` の計画発電量（EMS による配分値）は 71,200 kWh で、`imbalance_kwh: -1200.0` = 実発電 70,000 − 計画 71,200。`pv-1` の `curtailed_kwh`（2,500 kWh）の理由別の内訳は、generator を含むサイトなので `manual_curtailed_kwh` を返す（この例では手動制御による抑制がなく 0.0）。ノンファーム連系ではないサイトの想定（`non_firm_connection: false`。このサイトの `/specifications` の例は掲載していない）のため、`non_firm_curtailed_kwh` は返さない。`curtailed_kwh` との差の 2,500 kWh は、理由が `other`（その他）の抑制で、内訳のフィールドには含まれない（[説明書 §9.8](ems-openapi-v2.md#出力制御抑制量curtailed_kwh理由別内訳)）。内訳に値がある例は [B.8.6](#b86-pvbattery負荷fip余剰送電あり)。
 
 #### B.8.8 工場+battery（需給調整双方向、逆潮流不可）
 
@@ -2435,7 +2584,7 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + RR 計画指令への応�
 }
 ```
 
-> サイトの `baseline_kwh` は、期間中 `baseline_kw: 1500` の指令（待機指令を含む）が続いていた想定（`/baseline` の登録値（連系点の受電の基準値）と同じ値になっている）。`dr_delivered_kwh` は連系点で評価したサイトレベルの値（battery の放電で受電が減った分を含む）で、DR 発動時間帯（5 回、計 150 分）だけの集計のため、期間全体の `baseline_kwh - import_kwh` とは一致しない。
+> サイトの `baseline_kwh` は、期間中 `baseline_kw: 1500.0` の指令（待機指令を含む）が続いていた想定（`/baseline` の登録値（連系点の受電の基準値）と同じ値になっている）。`dr_delivered_kwh` は連系点で評価したサイトレベルの値（battery の放電で受電が減った分を含む）で、DR 発動時間帯（5 回、計 150 分）だけの集計（30 分コマごとに計算した履行量の合計。[説明書 §9.6.5](ems-openapi-v2.md#965-dr-履行評価への接続)）のため、期間全体の `baseline_kwh - import_kwh` とは一致しない。
 
 #### B.8.9 単独 FIT-PV（battery 併設不可、generator 単機）
 
@@ -2467,7 +2616,9 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + RR 計画指令への応�
       "export_kwh": 70000.0,
       "baseline_kwh": 0.0,
       "fit_export_kwh": 70000.0,
-      "curtailed_kwh": 2500.0
+      "curtailed_kwh": 2500.0,
+      "fit_curtailed_kwh": 2500.0,
+      "manual_curtailed_kwh": 0.0
     }
   ],
   "timestamp": "2025-06-14T10:30:00Z"
@@ -2533,6 +2684,8 @@ B.8.6 と同一サイト（PV+battery+負荷、FIP）を 30 分コマ粒度で�
           "to_battery_kwh": 40.0,
           "to_load_kwh": 30.0,
           "curtailed_kwh": 0.0,
+          "non_firm_curtailed_kwh": 0.0,
+          "manual_curtailed_kwh": 0.0,
           "imbalance_kwh": -2.5
         },
         {
@@ -2574,6 +2727,8 @@ B.8.6 と同一サイト（PV+battery+負荷、FIP）を 30 分コマ粒度で�
           "to_battery_kwh": 45.0,
           "to_load_kwh": 32.0,
           "curtailed_kwh": 0.0,
+          "non_firm_curtailed_kwh": 0.0,
+          "manual_curtailed_kwh": 0.0,
           "imbalance_kwh": 1.8
         },
         {
@@ -2641,7 +2796,7 @@ Authorization: Bearer {access_token}
       "end_time": "2025-06-13T20:30:00Z",
       "status": 0,
       "baseline_kw": 0.0,
-      "scheduled_delta_kw": -1500.0,
+      "scheduled_delta_kw": 0.0,
       "scheduled_sku": "frr"
     }
   ],
@@ -2649,7 +2804,7 @@ Authorization: Bearer {access_token}
 }
 ```
 
-#### B.9.2 発電所（出力制御予定込）
+#### B.9.2 発電所（発電抑制の指令の予定込）
 
 ```json
 {
@@ -2702,15 +2857,15 @@ Authorization: Bearer {access_token}
 ```json
 {
   "ems_id": "d4e5f6789012345678901234abcdef01",
-  "start_time": "2025-06-13T00:00:00Z",
+  "start_time": "2025-06-14T00:00:00Z",
   "plans": [
     {
-      "start_time": "2025-06-13T14:00:00Z",
-      "end_time": "2025-06-13T14:30:00Z",
+      "start_time": "2025-06-14T14:00:00Z",
+      "end_time": "2025-06-14T14:30:00Z",
       "status": 0,
       "baseline_kw": 0.0,
       "scheduled_site_kw": -500.0,
-      "scheduled_sku": "frr"
+      "scheduled_sku": null
     }
   ],
   "timestamp": "2025-06-13T10:30:00Z"
@@ -2724,11 +2879,11 @@ Authorization: Bearer {access_token}
 ```json
 {
   "ems_id": "a1b2c3d4e5f6789012345678901234ab",
-  "start_time": "2025-06-13T14:00:00Z",
+  "start_time": "2025-06-13T12:00:00Z",
   "plans": [
     {
-      "start_time": "2025-06-13T14:00:00Z",
-      "end_time": "2025-06-13T14:30:00Z",
+      "start_time": "2025-06-13T12:00:00Z",
+      "end_time": "2025-06-13T12:30:00Z",
       "status": 0,
       "baseline_kw": 0.0,
       "scheduled_delta_kw": null,
@@ -2736,8 +2891,8 @@ Authorization: Bearer {access_token}
       "scheduled_sku": "fcr"
     },
     {
-      "start_time": "2025-06-13T14:30:00Z",
-      "end_time": "2025-06-13T15:00:00Z",
+      "start_time": "2025-06-13T12:30:00Z",
+      "end_time": "2025-06-13T13:00:00Z",
       "status": 0,
       "baseline_kw": 0.0,
       "scheduled_delta_kw": null,
@@ -2749,19 +2904,20 @@ Authorization: Bearer {access_token}
 }
 ```
 
-> **解釈**: 14:00〜16:00 の FCR スケジュールが登録されている場合、対応する 4 つの 30 分スロットすべてで `scheduled_fcr_response_kw: 1999, scheduled_sku: "fcr"` が出現（紙面の都合で先頭 2 スロットのみ表示）。`scheduled_delta_kw` は null。
+> **解釈**: 12:00〜15:00 の FCR スケジュール（[B.4.1](#b41-蓄電所-fcr-スケジュール登録リクエストレスポンス) の `sch_001`）が登録されている場合、対応する 6 つの 30 分スロットすべてで `scheduled_fcr_response_kw: 1999.0`、`scheduled_sku: "fcr"` が出現（紙面の都合で先頭 2 スロットのみ表示）。`scheduled_delta_kw` は null。
 
 ### B.10 エラーレスポンス
 
 #### B.10.1 401 認証失敗
 
+`/auth/refresh` で Refresh Token が不正な場合の例（`/auth/refresh` は EMS ID をパスに持たない API のため、エラーレスポンスに `ems_id` は付かない）。
+
 ```json
 {
-  "ems_id": "a1b2c3d4e5f6789012345678901234ab",
   "error": {
     "code": 401,
     "message": "Authentication failed",
-    "details": "Invalid or expired refresh token",
+    "details": "Invalid refresh token",
     "error_type": "authentication_error"
   },
   "timestamp": "2026-05-01T10:30:00Z"
@@ -2829,7 +2985,7 @@ Authorization: Bearer {access_token}
     "details": "Reverse power flow is not allowed at this site (reverse_flow_allowed: false). Grid export is not permitted.",
     "error_type": "reverse_power_flow_forbidden",
     "parameter": "site_kw",
-    "received_value": -300,
+    "received_value": -300.0,
     "valid_range": "0 to site_import_max_kw"
   },
   "timestamp": "2026-05-01T10:30:00Z"
@@ -2881,8 +3037,47 @@ Authorization: Bearer {access_token}
     "code": 410,
     "message": "Data retrieval period exceeds limit",
     "details": "Requested period 45 days exceeds maximum 31 days",
+    "error_type": "period_too_long",
     "parameter": "end_time - start_time",
     "valid_range": "1 second to 31 days"
+  },
+  "timestamp": "2026-05-01T10:30:00Z"
+}
+```
+
+#### B.10.9 400 `contracted_kw_must_be_nonzero`
+
+`contracted_kw: 0.0` を指定した場合（約定量を渡さないときは、`contracted_kw` を省略する）。
+
+```json
+{
+  "ems_id": "a1b2c3d4e5f6789012345678901234ab",
+  "error": {
+    "code": 400,
+    "message": "contracted_kw must be nonzero",
+    "details": "contracted_kw must be a nonzero value. Omit contracted_kw when no contracted amount is passed",
+    "error_type": "contracted_kw_must_be_nonzero",
+    "parameter": "contracted_kw",
+    "received_value": 0.0
+  },
+  "timestamp": "2026-05-01T10:30:00Z"
+}
+```
+
+#### B.10.10 400 `compound_breakdown_sign_mismatch`（内訳の値 0）
+
+`compound_breakdown` に `"frr": 0.0` を含めた場合（約定のない商品のキーは含めない）。
+
+```json
+{
+  "ems_id": "a1b2c3d4e5f6789012345678901234ab",
+  "error": {
+    "code": 400,
+    "message": "Invalid compound_breakdown value",
+    "details": "compound_breakdown values for s-frr / frr / rr must be nonzero and have the same sign. Remove keys for products that are not contracted",
+    "error_type": "compound_breakdown_sign_mismatch",
+    "parameter": "compound_breakdown.frr",
+    "received_value": 0.0
   },
   "timestamp": "2026-05-01T10:30:00Z"
 }

@@ -1,17 +1,53 @@
 openapi: 3.1.0
 info:
   title: ENECloud EMS OpenAPI
-  version: "2.3"
+  version: "2.4"
   description: |
     物理 EMS API。1 サイト = 1 連系点単位の制御・計測・スケジュール管理 API。
-    複数 EMS を束ねる場合は VPP API を併用する（推奨、VPP API v1.5 と一体運用）。
+    複数 EMS を束ねる場合は VPP API を併用する（推奨、VPP API v1.6 と一体運用）。
+
+    v2.4 主要変更（リクエストの形式に非互換変更なし。値・エラーが変わる点は docs/ems-openapi-v2.md §12）:
+    複合商品（sku: compound）の複合 ΔkW 約定量を、需給調整市場の定義（一次を含む全商品の ΔkW 約定量の最大値）に合わせた。
+    fcr_response_kw が |delta_kw| を超える指定（一次が最大の複合約定）を受け付ける。
+    delta_kw は約定量ではなく TSO の指令値（原則として約定量が上限。compound では FCR 以外の商品に対する指令値）。
+    指令を受けるまでの暫定スケジュールは delta_kw: 0.0 で登録する。
+    compound_breakdown は ΔkW 約定量の内訳とし、max(|s-frr|, |frr|, |rr|) を |delta_kw| と一致させる検証を廃止した（指令値と約定量の大小は検証しない。
+    compound_breakdown_value_exceeds_total は返さない）。内訳の s-frr / frr / rr の値は 0 以外（0 は 400 compound_breakdown_sign_mismatch）。内訳と contracted_kw の符号は delta_kw と一致しなくてよい
+    （v2.3 までは内訳を delta_kw と同符号に制限。約定の向きと逆向きの指令にも約定量を渡せる）。複合 ΔkW 約定量は内訳の最大値と fcr_response_kw の大きいほう
+    （内訳を省略した場合は |delta_kw| と fcr_response_kw の大きいほう）。
+    単独の SKU（s-frr / frr / rr / rr-fit）の約定量を渡す contracted_kw（任意）を追加（省略時は |delta_kw| を約定量とみなす）。
+    二次調整力①（s-frr）の LFC 信号への追従は本 API の範囲外。
+    FCR を含む compound でも delta_kw: 0.0 を指定できる。
+    同方向の重畳時のクリップの上限は、複合 ΔkW 約定量と |delta_kw| の大きいほう（delta_kw が内訳と逆符号の指令では |delta_kw| と fcr_response_kw の大きいほう）。
+    上書きの POST は既存スケジュールの contracted_kw / compound_breakdown を引き継がない（上書きのたびに指定する）。
+    FCR の応動レンジのうち、定格・連系点の制約を超える側は EMS が実行時にクリップする（登録時にはエラーにしない）。
+    EMS は start_time から出力を変え始める（到達時刻に間に合わせる場合は start_time を前にする）。
+    OpenAPI 定義の整理: 共通ヘッダ（X-Request-Id / X-RateLimit-* / Retry-After）を components に定義して全オペレーションとレスポンスから参照、
+    各オペレーションの応答コードを補完、422 のレスポンス名を PreconditionFailed から UnprocessableEntity に改名、
+    required の指定・null 許容の書き方（oneOf）・値の範囲を VPP API の定義とそろえた。
+    DR 履行量（dr_delivered_kwh）の評価の単位を定めた（UTC の 30 分コマごとに max(0, ·) を計算して合計する。
+    同じコマの中の DR 指示の時間は、schedule_id が分かれていても合計して 1 回計算する）。
+    dr_dispatched_count は、切れ目なく続く DR 指示を schedule_id が分かれていても 1 回と数え、dr_total_dispatched_minutes は
+    DR 指示を実行した時間を秒で合計し、60 で割って小数点以下を切り捨てる。
+    回数は、サイトの status: 9 の時間、consumer 単機サイトの FCR だけの指令の時間、components.length ≥ 2 のサイトの negawatt-spot 以外の SKU の指令で
+    consumer component の dr_active が 0 の時間も、切れ目になる。切れ目なく続く DR 指示を 1 回と数えるので v2.3 の実装より小さい値になり得る一方、切れ目がある場合は 1 つの指令が 2 回以上になり、大きい値になることもある。
+    baseline_locked_after_dr の対象は実行した DR だけ（FCR を含む compound を除く delta_kw: 0.0 の指令と、サイトの status: 9 などで実行されなかった指令のスロットは、ロックしない）。
+    サイト全体の可用電力（import_power_available / export_power_available）は、component の合計（status が 9 の component を除く）を連系点の上限で頭打ちにした値（単機サイトも同じ）。
+    サイト全体の可用エネルギー（import_energy_available / export_energy_available）は、status が 9 の component を合計に含めない。
+    Idempotency-Key で保存するのは成功した 200 のレスポンスだけ（エラーだったキーの再送はあらためて判定する）。空白だけのキーは不可。
+    形式の検証は照合の前に行い、本文は JSON として解釈した値で比較する（数値は値として比較し、1500 と 1500.0 は同じ）。処理中の同じキーのリクエストは 409 idempotency_conflict。
+    DELETE /control/active_power/schedules と POST /baseline の判定順を定めた。/auth/refresh に 503 を追加。
+    応答値の範囲（current_kw、可用電力・可用エネルギー、dr_target_reduction_kw、irradiance_w_m2、actual_frequency）を本文 §8.6 に合わせて追加し、
+    常に返す数値（ControlActivePowerResponse / ScheduleItem の baseline_kw、瞬時電力履歴のサイトレベルの current_kw / baseline_kw）を required に追加。
+    actual_frequency は、周波数を計測していないサイトと、取得できなかった時刻では null を返す（nullable）。
+    StatusResponse は required と properties を 1 つのスキーマにまとめた（受理する JSON は変わらない）。
 
     v2.3 主要変更（非互換変更あり）:
     /control/active_power の type: immediate（即座指示）と duration_minutes を廃止（指定時 400 invalid_parameter、
     有効電力指令は schedule に一本化）。component_id 指定の指令（コンポーネント指定制御）を廃止
     （指定時 400 invalid_parameter、components.length ≥ 2 のサイトの指令はすべてサイトレベル制御）。
     指令の取り消しは DELETE に一本化（実行中のスケジュールは打ち切り、時間帯指定の DELETE を追加、
-    スケジュールに cancelled_at を追加）。待機指令（sku: null、delta_kw: 0）は baseline_kw で待機させる指令で、取り消しとは区別する。
+    スケジュールに cancelled_at を追加）。待機指令（sku: null、delta_kw: 0.0）は baseline_kw で待機させる指令で、取り消しとは区別する。
     スケジュール重複の後勝ちルールを SKU を問わず適用（異なる市場応札 SKU の併存を廃止。同じ時刻に実行される指令は 1 つ）。
     VPP API のメンバーとして登録中の EMS への直接の POST /control/active_power と DELETE は 409 managed_by_vpp で拒否。
     fcr_response_kw は 0 より大きい値のみ（0 以下は 400）。delta_kw: 0.0 は応動量 0 の指令として受け付ける。
@@ -95,20 +131,36 @@ paths:
         各ホストの Base URL は契約時に個別提供する。
       security:
         - refreshAuth: []
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
       responses:
         '200':
           description: 成功
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+            X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+            X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthResponse'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '498':
           description: 498 Refresh Token 期限切れ／無効化（EMS運用担当に再発行を依頼）
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+            X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+            X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v2/ems/{ems_id}/status:
     get:
@@ -118,16 +170,26 @@ paths:
       description: 一覧監視・ダッシュボード用の最小フィールドを返却
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
+        - $ref: '#/components/parameters/XRequestId'
       responses:
         '200':
           description: 成功
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+            X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+            X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/StatusResponse'
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '498': { $ref: '#/components/responses/TokenExpired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v2/ems/{ems_id}/status/details:
     get:
@@ -137,16 +199,26 @@ paths:
       description: 精算・履行評価用にブロック構造で全フィールドを返却
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
+        - $ref: '#/components/parameters/XRequestId'
       responses:
         '200':
           description: 成功
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+            X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+            X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/StatusDetailsResponse'
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '498': { $ref: '#/components/responses/TokenExpired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v2/ems/{ems_id}/specifications:
     get:
@@ -156,16 +228,26 @@ paths:
       description: サイトの静的仕様属性（site_capability / site_constraints / components）を取得
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
+        - $ref: '#/components/parameters/XRequestId'
       responses:
         '200':
           description: 成功
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+            X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+            X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/SpecificationsResponse'
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '498': { $ref: '#/components/responses/TokenExpired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v2/ems/{ems_id}/control/active_power:
     post:
@@ -178,15 +260,24 @@ paths:
         delta_kw の代わりに site_kw（連系点の絶対値）も指定可。主に components.length ≥ 2 のサイト用、fcr / compound では不可）。
         components.length ≥ 2 のサイトの指令はすべてサイトレベル制御で、各 component への配分は EMS が行う
         （component_id 指定の指令は v2.3 で廃止）。
+        需給調整市場の SKU の delta_kw は TSO の指令値（指令を受けるまでの暫定スケジュールは 0.0）。約定量は contracted_kw /
+        compound_breakdown（どちらも任意）で渡し、上書きの POST では引き継がない（docs/ems-openapi-v2.md §9.4・§10.5）。
 
         スケジュール重複は後勝ちルール（docs/ems-openapi-v2.md §9.5.1）で、SKU を問わず後に登録した指令が上書きする
         （同じ時刻に実行される指令は 1 つ）。schedule_id の継承は、同一 SKU（jepx-da ⇄ jepx-ttv を含む）かつ時間帯が
         完全一致する場合のみ。実行中スケジュールへの上書き POST も可能。
         VPP API のメンバーとして登録中の EMS への直接の POST は 409 managed_by_vpp（VPP API から配信される指令だけを受け付ける。§9.4）。
         指令の取り消し（指令なし・自律運転に戻す）は DELETE で行う（docs/ems-openapi-v2.md §9.5.3）。
+        site_capability.fcr_capable: false のサイトでは fcr_response_kw を指定できない（sku: compound に指定した場合は 400 fcr_response_kw_not_allowed、sku: fcr は 400 sku_not_marketable）。
+        連系点目標（site_kw の指令は site_kw、それ以外は baseline_kw + delta_kw）が site_import_max_kw を超える指令は登録時に拒否せず、実行時にクリップする。
+        複数のエラー条件に該当する場合の判定順は docs/ems-openapi-v2.md §9.4「判定順」。Idempotency-Key で保存するのは成功した 200 のレスポンスだけで、
+        エラー（4xx / 5xx）だったキーの再送は、保存済みのレスポンスを返さず、あらためて判定する。
+        Idempotency-Key の形式の検証（400 invalid_parameter）は、判定順の 3 段目の照合の前に行う。
+        同じキーのリクエストを処理している間に届いた同じキーのリクエストは、409 idempotency_conflict を返す。
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
         - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
       requestBody:
         required: true
         content:
@@ -196,6 +287,12 @@ paths:
       responses:
         '200':
           description: 成功
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+            X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+            X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
           content:
             application/json:
               schema:
@@ -203,8 +300,9 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
-        '422': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '498': { $ref: '#/components/responses/TokenExpired' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
@@ -217,22 +315,35 @@ paths:
       description: 取得範囲は過去 30 日 〜 未来 90 日（start_time 基準、登録可能範囲と一致）
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
+        - $ref: '#/components/parameters/XRequestId'
         - name: start_time_from
           in: query
           schema: { type: string, format: date-time }
+          description: 取得対象スケジュールの最早 start_time（現在時刻 - 30 日 以降。範囲外は 400 schedule_query_out_of_range。start_time_to より後の場合は 400 invalid_parameter）
         - name: start_time_to
           in: query
           schema: { type: string, format: date-time }
+          description: 取得対象スケジュールの最遅 start_time（現在時刻 + 90 日 以前。範囲外は 400 schedule_query_out_of_range。start_time_from より前の場合は 400 invalid_parameter）
       responses:
         '200':
           description: 成功
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+            X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+            X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/SchedulesListResponse'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '498': { $ref: '#/components/responses/TokenExpired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     delete:
       operationId: deleteActivePowerSchedule
       tags: [Schedules]
@@ -245,13 +356,20 @@ paths:
         取り消してから 24 時間以内の schedule_id 指定の再送（打ち切り済みで end_time が取り消しの時刻以前のスケジュール、または削除した schedule_id）は 200（affected_schedules は空配列）。
         実行済みのスケジュール（完了済みと、打ち切りから 24 時間を過ぎた打ち切り済み）は削除できず 409 schedule_not_deletable（履歴として残す）。
         時刻の不正（範囲外・秒以下が 0 でない・start_time ≥ end_time）と、パラメータの組み合わせの不正は 400 invalid_parameter。
+        時間帯指定の end_time の上限は、現在時刻 + 90 日 + 24 時間（登録できるスケジュールの end_time の上限と同じ）。
         時間帯指定では、時間帯にかかるスケジュールを SKU を問わずまとめて削除・短縮・分割する
         （該当なしでも 200、affected_schedules は空配列）。
         VPP API のメンバーとして登録中の EMS への直接の DELETE は 409 managed_by_vpp。VPP API から配信される取り消しは、
         VPP が指定した start_time から取り消す時間帯指定の DELETE として届く（取り消しの時刻の下限は適用しない。過ぎている場合は配信時点を分単位に切り上げた時刻から）。
         取り消した時間帯は指令なし（自律運転）となる。baseline_kw で待機させる場合は待機指令を POST する。
+
+        判定順（複数のエラー条件に該当する場合は、最初に該当したエラーを返す。§9.5.3）:
+        認証・権限と EMS ID の存在（401 / 498 / 403、404、429、503）→ 409 managed_by_vpp → 400 invalid_parameter（パラメータの組み合わせ・時刻）
+        → 404 schedule_not_found → 409 schedule_not_deletable。取り消してから 24 時間以内の再送は 404 / 409 にせず 200。
+        時間帯指定では 404 schedule_not_found / 409 schedule_not_deletable を判定しない。
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
+        - $ref: '#/components/parameters/XRequestId'
         - name: schedule_id
           in: query
           description: 取り消すスケジュールの ID（時間帯指定と同時指定不可）
@@ -262,11 +380,17 @@ paths:
           schema: { type: string, format: date-time }
         - name: end_time
           in: query
-          description: 取り消す時間帯の終了時刻（1 分単位。取り消しの時刻より後、現在時刻 + 90 日 以前。時間帯指定で必須）
+          description: 取り消す時間帯の終了時刻（1 分単位。取り消しの時刻より後、現在時刻 + 90 日 + 24 時間 以前。時間帯指定で必須）
           schema: { type: string, format: date-time }
       responses:
         '200':
           description: 取り消し成功
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+            X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+            X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
           content:
             application/json:
               schema:
@@ -278,6 +402,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '498': { $ref: '#/components/responses/TokenExpired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v2/ems/{ems_id}/baseline:
     post:
@@ -290,11 +415,26 @@ paths:
         UTC で 00 分 / 30 分境界に必須アライン。バルク上限 336 件（1 週間分）。
         後勝ち上書き。当日調整は、補正した DR 時間帯のスロットを再 POST（5h〜2h 前の 6 コマは補正量の算定に使う実績）。
 
+        全件を検証してから登録する（1 件でも不正なら全体を拒否し、1 件も登録しない）。
+        同じスロットの重複、保管期間外（過去 12 か月より前・未来 90 日より先）のスロット、ボディとパスの ems_id の不一致は 400 invalid_parameter。
+
         本エンドポイントはスロット単位の後勝ち上書きのため同一内容の再送は自然冪等だが、
         再送とバルク内容の取り違えを区別するため Idempotency-Key の付与を推奨する。
+        Idempotency-Key の扱いは /control/active_power と同じ（最大 128 文字、24 時間保持。同じキーで内容が異なる場合は 409 idempotency_conflict。
+        保存するのは成功した 200 のレスポンスだけで、エラーだったキーの再送はあらためて判定する。
+        同じキーのリクエストを処理している間に届いた同じキーのリクエストは、409 idempotency_conflict）。
+
+        判定順（複数のエラー条件に該当する場合は、最初に該当したエラーを返す。docs/ems-openapi-v2.md §9.6.3）:
+        認証・権限と EMS ID の存在（401 / 498 / 403、404、429、503）→ 404 baseline_not_applicable
+        → Idempotency-Key の形式の検証（400 invalid_parameter）と照合
+        → リクエスト全体の形式（400 invalid_parameter。baselines が空配列の場合を含む。336 件を超える場合は 400 baseline_bulk_too_large。
+        同じ段の中は、記載した順（invalid_parameter → baseline_bulk_too_large）に判定する）
+        → baselines の各要素を配列の先頭から順に検証し、最初に見つかった違反を返す（要素ごとに 400 baseline_unaligned
+        → 400 invalid_parameter（重複・保管期間外）→ 400 baseline_out_of_range → 422 baseline_locked_after_dr の順）。
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
         - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
       requestBody:
         required: true
         content:
@@ -304,6 +444,12 @@ paths:
       responses:
         '200':
           description: 登録成功
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+            X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+            X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
           content:
             application/json:
               schema:
@@ -313,15 +459,21 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
-        '422': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '498': { $ref: '#/components/responses/TokenExpired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     get:
       operationId: getBaseline
       tags: [Baseline]
       summary: ベースライン値取得
+      description: |
+        登録済みの 30 分スロットを返す（未登録のスロットは含めない）。取得期間は最大 7 日（超過は 410 baseline_query_too_large）。
+        start_time が保管期間（過去 12 か月）より前の場合は 404 data_not_available（未来 90 日より先は 200 で空配列）、start_time ≥ end_time は 400 invalid_parameter、
+        30 分境界に合っていない時刻は 400 baseline_unaligned。
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
+        - $ref: '#/components/parameters/XRequestId'
         - name: start_time
           in: query
           required: true
@@ -335,16 +487,24 @@ paths:
       responses:
         '200':
           description: 成功
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+            X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+            X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/BaselineGetResponse'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '410': { $ref: '#/components/responses/Gone' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '498': { $ref: '#/components/responses/TokenExpired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v2/ems/{ems_id}/measurements/active_power:
     post:
@@ -356,6 +516,7 @@ paths:
         取得期間最大 31 日 / 最大時系列ポイント数 44,640 件
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
+        - $ref: '#/components/parameters/XRequestId'
       requestBody:
         required: true
         content:
@@ -365,16 +526,24 @@ paths:
       responses:
         '200':
           description: 成功
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+            X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+            X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MeasurementsActivePowerResponse'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '410': { $ref: '#/components/responses/Gone' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '498': { $ref: '#/components/responses/TokenExpired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v2/ems/{ems_id}/measurements/energy:
     post:
@@ -387,8 +556,14 @@ paths:
         interval_seconds 省略時は期間全体を 1 レコード、1800 / 3600 / 86400 指定で
         コマ別・時間別・日次の複数レコード（最大 1,488 件 = 31 日 × 48 コマ）。
         イベント系（dr_dispatched_count / dr_total_dispatched_minutes）は期間サマリとして top-level のみ。
+        計測欠損の時間帯、サイトの status: 9 の時間帯、/baseline が未登録のスロットは、DR 履行量（dr_delivered_kwh）の集計から除く（ほかの量は 0 として集計する）。
+        dr_delivered_kwh は、UTC の 30 分コマごとに max(0, /baseline の登録値 × そのコマの中で DR 指示を実行した時間 − その時間の連系点の受電量) を
+        計算した値の合計（同じコマの中の DR 指示の時間は、schedule_id が分かれていても合計して 1 回計算する。docs/ems-openapi-v2.md §9.6.5）。
+        除外の有無は /measurements/active_power の欠損と status で確認する（瞬時電力履歴の保管は 60 日なので、それより前の期間は確認できない）。
+        kWh の値は小数第 1 位に丸めるため、省略時の値と Σ data[] は、丸めの分だけずれることがある。
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
+        - $ref: '#/components/parameters/XRequestId'
       requestBody:
         required: true
         content:
@@ -398,16 +573,24 @@ paths:
       responses:
         '200':
           description: 成功
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+            X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+            X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MeasurementsEnergyResponse'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '410': { $ref: '#/components/responses/Gone' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '498': { $ref: '#/components/responses/TokenExpired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v2/ems/{ems_id}/serviceplan:
     get:
@@ -416,22 +599,32 @@ paths:
       summary: 運転計画取得（30 分 × 48 件 = 24 時間分）
       parameters:
         - $ref: '#/components/parameters/EmsIdPath'
+        - $ref: '#/components/parameters/XRequestId'
         - name: start_time
           in: query
           required: false
           schema: { type: string, format: date-time }
-          description: 省略時は現在時刻を含む 30 分コマを起点とする
+          description: 省略時は現在時刻を含む 30 分コマを起点とする。30 分境界でない値は、その時刻を含むコマの開始に切り捨てる。指定できる範囲は過去 30 日〜未来 90 日（範囲外は 400 invalid_parameter。範囲の判定は、30 分境界への切り捨ての後の値で行う。このため、下限の近くの値は、切り捨てで範囲外（400）になることがある）
       responses:
         '200':
           description: 成功
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+            X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+            X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ServicePlanResponse'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '498': { $ref: '#/components/responses/TokenExpired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
 components:
 
@@ -461,8 +654,43 @@ components:
       required: false
       schema:
         type: string
+        minLength: 1
         maxLength: 128
-      description: 冪等性キー（24 時間保持）
+        pattern: '^[\x21-\x7E]([\x20-\x7E]*[\x21-\x7E])?$'
+      description: |
+        冪等性キー（任意。最大 128 文字の ASCII 印刷可能文字、24 時間保持、EMS ID 単位）。
+        先頭と末尾は空白以外（空白だけの値は不可。途中の空白は可）。形式に合わない値は 400 invalid_parameter（照合の前に検証する）。
+        保存するのは成功した 200 のレスポンスだけで、保存済みの成功（200）のレスポンスがあるキーで、同じ内容の再送には保存済みのレスポンスを返し、
+        内容が異なる場合は 409 idempotency_conflict を返す。内容は、本文を JSON として解釈した値で比較する（キーの順序・空白の違いは同じとみなす。数値は値として比較し、1500 と 1500.0 は同じ）。
+        エラー（4xx / 5xx）だったキーの再送は、保存済みのレスポンスを返さず、あらためて判定する。
+        同じキーのリクエストを処理している間に届いた同じキーのリクエストは、409 idempotency_conflict を返す（docs/ems-openapi-v2.md §9.4 冪等性）。
+    XRequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      schema:
+        type: string
+      description: クライアント側追跡用 ID（任意。指定した場合はレスポンスヘッダーにも同じ値を返却）
+
+  headers:
+    XRequestId:
+      description: クライアント側追跡用 ID（リクエストで X-Request-Id を指定した場合に返却）
+      schema: { type: string }
+    XRateLimitLimit:
+      description: 上限リクエスト数（1000）
+      schema: { type: integer }
+    XRateLimitRemaining:
+      description: 残りリクエスト数
+      schema: { type: integer }
+    XRateLimitReset:
+      description: カウントリセット時刻（Unix 時刻、秒）
+      schema: { type: integer }
+    XRateLimitResetAfter:
+      description: リセットまでの残り秒数
+      schema: { type: integer }
+    RetryAfter:
+      description: 再試行までの待機時間（秒）
+      schema: { type: integer }
 
   schemas:
 
@@ -477,7 +705,7 @@ components:
 
     DeleteSuccessResponse:
       type: object
-      required: [message, affected_schedules, timestamp]
+      required: [ems_id, message, affected_schedules, timestamp]
       properties:
         ems_id: { type: string }
         message: { type: string, example: 'Schedule cancelled successfully' }
@@ -544,17 +772,17 @@ components:
           type: number
           minimum: 0
           maximum: 999999.9
-          description: 'generator (generator_kind=pv) パネル定格 (kW)'
+          description: 'generator (generator_kind: pv) パネル定格 (kW)'
         upper_reservoir_capacity_kwh:
           type: number
           minimum: 0
           maximum: 999999999
-          description: 'generator (generator_kind=pumped_storage) 上池蓄積電力量 (kWh)'
+          description: 'generator (generator_kind: pumped_storage) 上池蓄積電力量 (kWh)'
         pump_input_max_kw:
           type: number
           minimum: 0
           maximum: 999999.9
-          description: 'generator (generator_kind=pumped_storage) ポンプ運転時最大受電電力 (kW)'
+          description: 'generator (generator_kind: pumped_storage) ポンプ運転時最大受電電力 (kW)'
         contract_kw:
           type: number
           minimum: 0
@@ -579,6 +807,7 @@ components:
           description: 'consumer DR 最小削減量 (kW、上限は max_dr_reduction_kw)'
         min_dr_duration_minutes: { type: integer, minimum: 1, maximum: 1440, description: 'consumer DR 最小継続時間（分）' }
         min_dr_cooldown_minutes: { type: integer, minimum: 0, maximum: 1440, description: 'consumer DR 発動間最小休止時間（分）' }
+        fuel_type: { type: string, description: 'generator（thermal / biomass）の燃料種別（lng / coal / oil / wood_chip 等）' }
         fcr_capable: { type: boolean }
         dr_capable: { type: boolean }
 
@@ -605,8 +834,8 @@ components:
         measurement_point:
           type: string
           enum: [grid, device]
-        site_import_max_kw: { type: number, minimum: 0 }
-        site_export_max_kw: { type: number, minimum: 0 }
+        site_import_max_kw: { type: number, minimum: 0, maximum: 999999.9, description: '連系点最大受電電力 (kW、契約電力)' }
+        site_export_max_kw: { type: number, minimum: 0, maximum: 999999.9, description: '連系点最大送電電力 (kW、連系容量。0 は逆潮流不可)' }
 
     # ========== /specifications ==========
 
@@ -630,48 +859,47 @@ components:
 
     # ========== /status, /status/details ==========
 
-    StatusValues:
+    StatusResponse:
       type: object
-      description: /status のサイトレベルの値フィールド
+      description: |
+        /status のレスポンス（サイトレベルの値）。概要レベルでは components は返却しない（component 個別の状態は /status/details）。
+        required と properties は 1 つのスキーマに定義する（allOf の複数の枝に分けない）。
+      required: [ems_id, status, current_kw, baseline_kw, delta_kw, dispatched_delta_kw, fcr_active, has_warning, measure_timestamp, timestamp]
       properties:
+        ems_id: { type: string }
         status: { type: integer, enum: [0, 9], description: '0: in_service, 9: out_of_service' }
-        current_kw: { type: [number, 'null'], description: '計測欠損時は null' }
+        current_kw: { type: [number, 'null'], minimum: -999999.9, maximum: 999999.9, description: '計測欠損時は null' }
         baseline_kw: { type: number }
         delta_kw: { type: [number, 'null'] }
         dispatched_delta_kw: { type: [number, 'null'] }
         fcr_active: { type: integer, enum: [0, 1] }
         dr_active: { type: [integer, 'null'], enum: [0, 1, null] }
-        import_power_available: { type: number }
-        export_power_available: { type: number }
-        import_energy_available: { type: [number, 'null'] }
-        export_energy_available: { type: [number, 'null'] }
+        import_power_available: { type: number, minimum: 0, description: 'component の値の上限は import_pwr_max（consumer は contract_kw）。サイト全体の値は、component の合計を連系点の上限（site_import_max_kw）で頭打ちにした値（単機サイトでも頭打ちにする。status が 9 の component は合計に含めない。docs/ems-openapi-v2.md §9.2）' }
+        export_power_available: { type: number, minimum: 0, description: 'component の値の上限は export_pwr_max（battery）/ rated_output_kw（generator）。サイト全体の値は、component の合計を連系点の上限（site_export_max_kw）で頭打ちにした値（単機サイトでも頭打ちにする。status が 9 の component は合計に含めない。docs/ems-openapi-v2.md §9.2）' }
+        import_energy_available: { type: [number, 'null'], minimum: 0, description: '上限は rated_cap。サイト全体の値は、サイト内の battery component の合計（status が 9 の component は合計に含めない。docs/ems-openapi-v2.md §9.2）' }
+        export_energy_available: { type: [number, 'null'], minimum: 0, description: '上限は rated_cap。サイト全体の値は、サイト内の battery component の合計（status が 9 の component は合計に含めない。docs/ems-openapi-v2.md §9.2）' }
         output_control_limit: { type: [integer, 'null'], minimum: 0, maximum: 100 }
         has_warning: { type: integer, enum: [0, 1] }
         measure_timestamp: { type: [string, 'null'], format: date-time }
-
-    StatusResponse:
-      allOf:
-        - type: object
-          required: [ems_id, status, current_kw, baseline_kw, delta_kw, dispatched_delta_kw, fcr_active, has_warning, measure_timestamp, timestamp]
-          properties:
-            ems_id: { type: string }
-            timestamp: { type: string, format: date-time }
-          description: 概要レベルでは components は返却しない（component 個別の状態は /status/details）
-        - $ref: '#/components/schemas/StatusValues'
+        timestamp: { type: string, format: date-time }
 
     StatusDetailsBlocks:
       type: object
+      description: |
+        /status/details のブロックのうち、サイトレベル（top-level）と components[] 各要素で共用するもの
+        （active_power / capacity と、将来枠の reactive_power / tso_dispatch_detail）。
+        resource_state は、サイトレベルを SiteResourceState、components[] 各要素を ResourceState に定義する。
       properties:
         active_power:
           type: object
           properties:
-            current_kw: { type: [number, 'null'], description: '計測欠損時は null' }
+            current_kw: { type: [number, 'null'], minimum: -999999.9, maximum: 999999.9, description: '計測欠損時は null' }
             baseline_kw: { type: number }
             delta_kw: { type: [number, 'null'] }
             dispatched_delta_kw: { type: [number, 'null'] }
             fcr_active: { type: integer, enum: [0, 1] }
             fcr_response_kw: { type: [number, 'null'] }
-            output_control_limit: { type: [integer, 'null'] }
+            output_control_limit: { type: [integer, 'null'], minimum: 0, maximum: 100 }
             output_control_reason:
               type: [string, 'null']
               enum: [fit_curtailment, non_firm_congestion, manual, other, null]
@@ -690,18 +918,36 @@ components:
         capacity:
           type: object
           properties:
-            import_energy_available: { type: [number, 'null'] }
-            export_energy_available: { type: [number, 'null'] }
-            import_power_available: { type: number }
-            export_power_available: { type: number }
-        resource_state:
-          type: object
-          properties:
-            soc: { type: [number, 'null'], minimum: 0, maximum: 100 }
-            dr_active: { type: [integer, 'null'], enum: [0, 1, null] }
-            dr_target_reduction_kw: { type: [number, 'null'] }
-            dr_actual_reduction_kw: { type: [number, 'null'] }
-            irradiance_w_m2: { type: [number, 'null'] }
+            import_energy_available: { type: [number, 'null'], minimum: 0, description: '上限は rated_cap。サイト全体の値は、サイト内の battery component の合計（status が 9 の component は合計に含めない。docs/ems-openapi-v2.md §9.2）' }
+            export_energy_available: { type: [number, 'null'], minimum: 0, description: '上限は rated_cap。サイト全体の値は、サイト内の battery component の合計（status が 9 の component は合計に含めない。docs/ems-openapi-v2.md §9.2）' }
+            import_power_available: { type: number, minimum: 0, description: 'component の値の上限は import_pwr_max（consumer は contract_kw）。サイト全体の値は、component の合計を連系点の上限（site_import_max_kw）で頭打ちにした値（単機サイトでも頭打ちにする。status が 9 の component は合計に含めない。docs/ems-openapi-v2.md §9.2）' }
+            export_power_available: { type: number, minimum: 0, description: 'component の値の上限は export_pwr_max（battery）/ rated_output_kw（generator）。サイト全体の値は、component の合計を連系点の上限（site_export_max_kw）で頭打ちにした値（単機サイトでも頭打ちにする。status が 9 の component は合計に含めない。docs/ems-openapi-v2.md §9.2）' }
+
+    ResourceState:
+      type: object
+      description: component_type 固有の状態（/status/details の components[] 各要素の resource_state）
+      properties:
+        soc: { type: [number, 'null'], minimum: 0, maximum: 100 }
+        dr_active: { type: [integer, 'null'], enum: [0, 1, null] }
+        dr_target_reduction_kw: { type: [number, 'null'], minimum: 0, description: '上限は max_dr_reduction_kw' }
+        dr_actual_reduction_kw: { type: [number, 'null'], description: 'baseline_kw - current_kw の式どおりの値（範囲の制限なし。負値あり）' }
+        irradiance_w_m2: { type: [number, 'null'], minimum: 0, maximum: 1500 }
+
+    SiteResourceState:
+      type: object
+      description: |
+        /status/details のトップレベルの resource_state。種別固有の状態（ResourceState と同じ項目）と components[] を
+        1 つのスキーマに定義する（allOf の複数の枝に分けない）。
+      properties:
+        soc: { type: [number, 'null'], minimum: 0, maximum: 100 }
+        dr_active: { type: [integer, 'null'], enum: [0, 1, null] }
+        dr_target_reduction_kw: { type: [number, 'null'], minimum: 0, description: '上限は max_dr_reduction_kw' }
+        dr_actual_reduction_kw: { type: [number, 'null'], description: 'baseline_kw - current_kw の式どおりの値（範囲の制限なし。負値あり）' }
+        irradiance_w_m2: { type: [number, 'null'], minimum: 0, maximum: 1500 }
+        components:
+          type: array
+          items: { $ref: '#/components/schemas/ComponentStatusDetails' }
+          description: 'components.length ≥ 2 のサイトでは必須返却（component ごとの個別状態）。単機サイトは省略可'
 
     ComponentStatusDetails:
       allOf:
@@ -713,6 +959,7 @@ components:
               type: string
               enum: [battery, generator, consumer]
             status: { type: integer, enum: [0, 9] }
+            resource_state: { $ref: '#/components/schemas/ResourceState' }
         - $ref: '#/components/schemas/StatusDetailsBlocks'
 
     StatusDetailsResponse:
@@ -723,7 +970,7 @@ components:
             ems_id: { type: string }
             status: { type: integer, enum: [0, 9] }
             active_sku:
-              type: [string, 'null']
+              $ref: '#/components/schemas/Sku'
               description: '応動中の SKU（実行中のスケジュールの sku）。実行中のスケジュールがない場合と status 9 の間は null'
             last_dispatch_status:
               type: [string, 'null']
@@ -732,13 +979,7 @@ components:
             has_warning: { type: integer, enum: [0, 1] }
             measure_timestamp: { type: [string, 'null'], format: date-time }
             timestamp: { type: string, format: date-time }
-            resource_state:
-              type: object
-              properties:
-                components:
-                  type: array
-                  items: { $ref: '#/components/schemas/ComponentStatusDetails' }
-                  description: 'components.length ≥ 2 のサイトでは必須返却（component ごとの個別状態）。単機サイトは省略可'
+            resource_state: { $ref: '#/components/schemas/SiteResourceState' }
         - $ref: '#/components/schemas/StatusDetailsBlocks'
 
     # ========== /control/active_power ==========
@@ -749,13 +990,27 @@ components:
       description: 市場応札 SKU。null は市場応札を伴わない運用指令（待機指令を含む、docs/ems-openapi-v2.md §10.7）
 
     CompoundBreakdown:
-      type: [object, 'null']
+      type: object
       description: |
-        複合商品の容量内訳。キーは fcr_response_kw / s-frr / frr / rr の 2 つ以上の組み合わせ。
-        スケジュール・指令のレスポンスでは sku: compound 以外は null。瞬時電力履歴では、compound の指令（内訳指定時）の実行中に
-        返す（docs/ems-openapi-v2.md §9.7）。
-        内数ロジック: max(|s-frr|, |frr|, |rr|) = |delta_kw|（fcr_response_kw は含めない）。各値の絶対値 ≤ |delta_kw|
-        fcr_response_kw は 0 より大きい値、s-frr / frr / rr は delta_kw と同符号（違反は 400 compound_breakdown_sign_mismatch）。
+        複合商品の ΔkW 約定量の内訳。キーは fcr_response_kw / s-frr / frr / rr の 2 つ以上の組み合わせ。
+        null を返しうる項目は、参照側で oneOf（本スキーマ / null）とする（VPP API の定義と同じ書き方）。
+        スケジュール・指令のレスポンスでは、sku: compound 以外の場合と、compound で内訳を省略した場合は null。
+        瞬時電力履歴では、compound の指令（内訳指定時）の実行中に返す（docs/ems-openapi-v2.md §9.7）。
+        s-frr / frr / rr の値と |delta_kw| の大小は検証しない（fcr_response_kw も |delta_kw| を超えてよい）。
+        fcr_response_kw キーを含む場合はトップレベルの fcr_response_kw と一致（トップレベルが未指定の場合を含め、違反は 400 compound_breakdown_max_mismatch）。
+        複合 ΔkW 約定量（維持する容量）は max(|s-frr|, |frr|, |rr|) と fcr_response_kw の大きいほう。同方向の重畳時のクリップの上限は、複合 ΔkW 約定量と |delta_kw| の大きいほう（delta_kw が内訳と逆符号の指令では |delta_kw| と fcr_response_kw の大きいほう）。
+        fcr_response_kw は 0 より大きい値、s-frr / frr / rr は 0 以外で互いに同符号（符号で約定の方向を示す。delta_kw の符号とは独立。違反は 400 compound_breakdown_sign_mismatch）。
+      minProperties: 2
+      propertyNames:
+        enum: [fcr_response_kw, s-frr, frr, rr]
+      properties:
+        fcr_response_kw:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 999999.9
+        s-frr: { type: number, minimum: -999999.9, maximum: 999999.9, not: { const: 0 } }
+        frr: { type: number, minimum: -999999.9, maximum: 999999.9, not: { const: 0 } }
+        rr: { type: number, minimum: -999999.9, maximum: 999999.9, not: { const: 0 } }
       additionalProperties:
         type: number
 
@@ -772,12 +1027,12 @@ components:
           type: number
           minimum: -999999.9
           maximum: 999999.9
-          description: 'FCR 以外で必須（site_kw 指定時を除く）、FCR では指定不可。小数第 1 位まで。0.0 も指定可（応動量 0 の指令。期間中は baseline_kw を目標に運転し、DR 指示とはみなさない。sku: null なら待機指令。FCR を含む compound では指定不可。詳細は docs/ems-openapi-v2.md §9.4）'
+          description: 'FCR 以外で必須（site_kw 指定時を除く）、FCR では指定不可。小数第 1 位まで。指令値（baseline_kw からの差）。需給調整市場の SKU では TSO の指令値で、原則として ΔkW 約定量が上限。compound では FCR 以外の商品（s-frr / frr / rr）に対する指令値（fcr_response_kw は |delta_kw| を超えてもよい）。0.0 も指定可（応動量 0 の指令。期間中は baseline_kw を目標に運転し、DR 指示とはみなさない。sku: null なら待機指令。FCR を含む compound でも指定可（consumer 単機サイトでは DR 指示として扱う）。詳細は docs/ems-openapi-v2.md §9.4）'
         fcr_response_kw:
           type: number
           exclusiveMinimum: 0
           maximum: 999999.9
-          description: 'FCR で必須、FCR 以外では指定不可（FCR を含む compound を除く）。双方向幅、0 より大きい値（0 以下は 400 fcr_response_kw_must_be_positive）'
+          description: 'FCR で必須、FCR 以外では指定不可（FCR を含む compound を除く）。双方向幅、0 より大きい値（0 以下は 400 fcr_response_kw_must_be_positive）。site_capability.fcr_capable: false のサイトでは指定不可（sku: compound に指定した場合は 400 fcr_response_kw_not_allowed、sku: fcr は 400 sku_not_marketable）'
         baseline_kw:
           type: number
           minimum: -999999.9
@@ -788,9 +1043,17 @@ components:
           minimum: -999999.9
           maximum: 999999.9
           description: 'サイトレベル目標電力（連系点絶対値、主に components.length ≥ 2 サイト用。単機サイトでも指定可だが冗長）。delta_kw の代わりに指定（同時指定不可、sku: fcr / compound では指定不可）'
+        contracted_kw:
+          type: [number, 'null']
+          minimum: -999999.9
+          maximum: 999999.9
+          not: { const: 0 }
+          description: 'ΔkW 約定量（任意）。sku が s-frr / frr / rr / rr-fit で delta_kw を指定する場合のみ指定可（それ以外は 400 contracted_kw_not_allowed）。0 以外（0 は 400 contracted_kw_must_be_nonzero）。符号で約定の方向を示し、delta_kw の符号とは独立（約定の向きと逆向きの指令にも指定できる）。|delta_kw| との大小は検証しない。小数第 1 位まで。指定した場合、EMS は |contracted_kw| 分の容量を供出可能状態で維持する（容量は baseline_kw を起点に数え、指令値で出力している分を含む）。上書きの POST は既存スケジュールの値を引き継がないので、上書きのたびに指定する。省略時は |delta_kw| を約定量とみなす。null は未指定と同じ扱い（docs/ems-openapi-v2.md §9.4）'
         compound_breakdown:
-          $ref: '#/components/schemas/CompoundBreakdown'
-          description: 'sku: compound 時の参考情報（任意）。null は未指定と同じ扱い'
+          oneOf:
+            - $ref: '#/components/schemas/CompoundBreakdown'
+            - type: 'null'
+          description: 'sku: compound 時の ΔkW 約定量の内訳（任意）。null は未指定と同じ扱い'
         start_time:
           type: string
           format: date-time
@@ -838,7 +1101,7 @@ components:
 
     ControlActivePowerResponse:
       type: object
-      required: [ems_id, control_type, schedule_id, start_time, end_time, timestamp]
+      required: [ems_id, control_type, schedule_id, baseline_kw, sku, start_time, end_time, timestamp]
       properties:
         ems_id: { type: string }
         message:
@@ -849,8 +1112,16 @@ components:
           enum: [schedule]
         delta_kw: { type: [number, 'null'] }
         fcr_response_kw: { type: [number, 'null'] }
+        contracted_kw:
+          type: [number, 'null']
+          minimum: -999999.9
+          maximum: 999999.9
+          description: 'ΔkW 約定量（リクエストで指定した場合のみ非 null）'
         compound_breakdown:
-          $ref: '#/components/schemas/CompoundBreakdown'
+          oneOf:
+            - $ref: '#/components/schemas/CompoundBreakdown'
+            - type: 'null'
+          description: 'ΔkW 約定量の内訳（sku: compound でリクエストに指定した場合のみ非 null）'
         baseline_kw: { type: number }
         site_kw:
           type: [number, 'null']
@@ -879,7 +1150,7 @@ components:
 
     ScheduleItem:
       type: object
-      required: [schedule_id, start_time, end_time, sku, created_at]
+      required: [schedule_id, start_time, end_time, baseline_kw, sku, created_at]
       properties:
         schedule_id: { type: string }
         scope:
@@ -888,18 +1159,28 @@ components:
           description: 'components.length ≥ 2 のサイトのみ返却。現行版では site 固定（component_id 指定の指令は v2.3 で廃止）'
         component_id:
           type: [string, 'null']
+          deprecated: true
           description: 現行版では返却しない（component_id 指定の指令は v2.3 で廃止）
         component_type:
           type: [string, 'null']
           enum: [battery, generator, consumer, null]
+          deprecated: true
           description: 現行版では返却しない（component_id 指定の指令は v2.3 で廃止）
         start_time: { type: string, format: date-time }
         end_time: { type: string, format: date-time }
         site_kw: { type: [number, 'null'] }
         delta_kw: { type: [number, 'null'] }
         fcr_response_kw: { type: [number, 'null'] }
+        contracted_kw:
+          type: [number, 'null']
+          minimum: -999999.9
+          maximum: 999999.9
+          description: 'ΔkW 約定量（登録時に指定した場合のみ非 null）'
         compound_breakdown:
-          $ref: '#/components/schemas/CompoundBreakdown'
+          oneOf:
+            - $ref: '#/components/schemas/CompoundBreakdown'
+            - type: 'null'
+          description: 'ΔkW 約定量の内訳（sku: compound で登録時に指定した場合のみ非 null）'
         baseline_kw: { type: number }
         sku: { $ref: '#/components/schemas/Sku' }
         created_at: { type: string, format: date-time }
@@ -1011,21 +1292,26 @@ components:
       type: object
       description: 瞬時電力履歴の値フィールド（site レベル / component レベル両方で使用）
       properties:
-        current_kw: { type: [number, 'null'], description: '計測欠損時は null' }
+        current_kw: { type: number, minimum: -999999.9, maximum: 999999.9, description: '計測欠損の時刻はレコードごと含めない（null にはならない）' }
         baseline_kw: { type: number }
         delta_kw: { type: [number, 'null'] }
         dispatched_delta_kw: { type: [number, 'null'] }
         fcr_response_kw: { type: [number, 'null'] }
         compound_breakdown:
-          $ref: '#/components/schemas/CompoundBreakdown'
-        soc: { type: [number, 'null'] }
-        irradiance_w_m2: { type: [number, 'null'] }
-        dr_active: { type: [integer, 'null'] }
-        dr_target_reduction_kw: { type: [number, 'null'] }
-        dr_actual_reduction_kw: { type: [number, 'null'] }
-        active_sku: { type: [string, 'null'] }
-        output_control_limit: { type: [integer, 'null'] }
-        actual_frequency: { type: number, description: 系統周波数 }
+          oneOf:
+            - $ref: '#/components/schemas/CompoundBreakdown'
+            - type: 'null'
+          description: 'compound の指令（内訳指定時）の実行中のみ非 null'
+        soc: { type: [number, 'null'], minimum: 0, maximum: 100 }
+        irradiance_w_m2: { type: [number, 'null'], minimum: 0, maximum: 1500 }
+        dr_active: { type: [integer, 'null'], enum: [0, 1, null] }
+        dr_target_reduction_kw: { type: [number, 'null'], minimum: 0, description: '上限は max_dr_reduction_kw' }
+        dr_actual_reduction_kw: { type: [number, 'null'], description: 'baseline_kw - current_kw の式どおりの値（範囲の制限なし。負値あり）' }
+        active_sku:
+          $ref: '#/components/schemas/Sku'
+          description: '応動中の SKU（非応動時は null、複合応動中は compound）'
+        output_control_limit: { type: [integer, 'null'], minimum: 0, maximum: 100 }
+        actual_frequency: { type: [number, 'null'], minimum: 45.0, maximum: 65.0, description: '系統周波数（Hz）。周波数を計測していないサイトと、取得できなかった時刻では null' }
 
     ComponentActivePowerSample:
       allOf:
@@ -1041,9 +1327,13 @@ components:
     ActivePowerDataPoint:
       allOf:
         - type: object
-          required: [timestamp]
+          description: サイトレベルのレコードでは current_kw / baseline_kw を常に返す（actual_frequency は、周波数を計測していないサイトと、取得できなかった時刻では null。components[] 内の各要素は、該当する項目のサブセット）
+          required: [timestamp, current_kw, baseline_kw]
           properties:
             timestamp: { type: string, format: date-time }
+            current_kw: { type: number }
+            baseline_kw: { type: number }
+            actual_frequency: { type: [number, 'null'] }
             components:
               type: array
               items: { $ref: '#/components/schemas/ComponentActivePowerSample' }
@@ -1108,7 +1398,22 @@ components:
         dr_delivered_kwh:
           type: number
           minimum: 0
-          description: DR 履行量 = max(0, /baseline の登録値の積分 − 連系点の import_kwh)（DR 発動時間帯のみ集計。打ち切った DR は短縮後の end_time まで）。components.length ≥ 2 のサイトでもサイトレベルで返し、components[] 内には返さない（battery の放電で受電が減った分を含む）
+          description: |
+            DR 履行量。UTC の 30 分コマごとに max(0, /baseline の登録値 × そのコマの中で DR 指示を実行した時間 − その時間の連系点の受電量) を計算し、その合計を返す
+            （期間全体で 1 回の max ではない。コマの一部だけ DR がかかる場合は、実行した時間（h）で計算する。
+            後勝ちの上書きや時間帯指定の DELETE で schedule_id が分かれても、同じコマの中の DR 指示の時間はまとめて 1 回計算する）。
+            interval_seconds: 1800 のレコードはコマ別の値、3600 / 86400 のレコードは含まれる 30 分コマの値の合計、省略時は取得期間内の全コマの合計（= コマ別の data[] の合計）。
+            start_time が 30 分境界でない取得では、1 つのコマが 2 つのレコードに分かれ、レコードごとに max を取るため、Σ data[] が省略時の値と一致しないことがある。
+            DR 発動時間帯のみ集計する（打ち切った DR は短縮後の end_time まで）。計測欠損の時間帯（瞬時電力履歴でレコードが欠けている時間）、サイトの status: 9 の時間帯
+            （components.length ≥ 2 のサイトで一部の component だけが停止している時間は除かない）、
+            実行時点（各 30 分スロットの開始時刻。DR の最初のスロットは DR の開始時刻）で /baseline が未登録のスロットは集計から除く
+            （その時間は、/baseline の登録値側も受電量側も積分しない）。
+            除外の有無はこのレスポンスからは分からないので、/measurements/active_power の欠損と status で確認する
+            （瞬時電力履歴の保管は 60 日なので、それより前の期間は確認できない）。
+            consumer 単機サイトへの FCR の指令（dr_active は 0 のまま）は含めない。
+            components.length ≥ 2 のサイトの DR 発動時間帯は、negawatt-spot の指令では、配分先を問わず、指令を実行した全期間、
+            ほかの SKU の指令では、consumer component の dr_active が 1 の時間だけとする。
+            components.length ≥ 2 のサイトでもサイトレベルで返し、components[] 内には返さない（battery の放電で受電が減った分を含む）。docs/ems-openapi-v2.md §9.6.5
 
     ComponentEnergyValues:
       allOf:
@@ -1152,8 +1457,13 @@ components:
         レスポンスは常に data[] 配列（v2.2 で /measurements/active_power と統一）。
         interval_seconds 省略時は期間全体を 1 レコードとして data[] に格納
         （レコードの start_time / end_time = リクエスト指定値）。
-        省略時の各 kWh フィールド値 = 同一期間を interval_seconds 指定で取得した Σ data[]（集計整合性保証）。
-        計測欠損・out_of_service 時間帯は 0 として集計され、data[] は欠損スキップなく全区間分を返却。
+        省略時の各 kWh フィールド値 = 同一期間を interval_seconds 指定で取得した Σ data[]（集計整合性保証。
+        kWh の値は小数第 1 位に丸めるため、丸めの分だけずれることがある。全 kWh フィールド共通）。
+        計測欠損・out_of_service 時間帯は 0 として集計され、data[] は欠損スキップなく全区間分を返却
+        （DR 履行量 dr_delivered_kwh だけは、計測欠損とサイトの status: 9 の時間帯、/baseline が未登録のスロットを集計から除く。
+        除外の有無は /measurements/active_power の欠損と status で確認する）。
+        dr_delivered_kwh は UTC の 30 分コマごとに max(0, ·) を計算した値の合計で、interval_seconds: 3600 / 86400 のレコードは
+        含まれる 30 分コマの値の合計（start_time が 30 分境界でない取得では、Σ data[] が省略時の値と一致しないことがある。docs/ems-openapi-v2.md §9.6.5）。
       properties:
         ems_id: { type: string }
         request_id: { type: [string, 'null'] }
@@ -1165,11 +1475,11 @@ components:
         dr_dispatched_count:
           type: integer
           minimum: 0
-          description: '期間サマリ（top-level のみ、data[] 各レコードには含めない。consumer component を含むサイトのみ）。打ち切った DR も 1 回と数え、開始前に取り消した DR と delta_kw: 0.0 の指令は数えない'
+          description: '期間サマリ（top-level のみ、data[] 各レコードには含めない。consumer component を含むサイトのみ）。取得期間内に実行した時間がある DR の数。切れ目なく続く DR 指示は、schedule_id が分かれていても 1 回と数える（後勝ちの上書きで指令値を変えた場合と、分割で残った部分。前の DR 指示の end_time と次の DR 指示の start_time が同じ時刻なら連続とみなす）。間に DR 指示でない時間（指令なし、待機指令、delta_kw: 0.0 の指令、DELETE で取り消した時間）があれば別の回。サイトの status: 9 の時間、consumer 単機サイトの FCR だけの指令（sku: fcr、または FCR を含む compound の delta_kw: 0.0）の時間、components.length ≥ 2 のサイトの negawatt-spot 以外の SKU の指令で consumer component の dr_active が 0 の時間も、切れ目になる（DR の途中でサイトが status: 9 になって復帰した場合と、1 つの指令の中で dr_active が 1 → 0 → 1 と変わった場合は 2 回）。打ち切った DR も 1 回と数え、開始前に取り消した DR、delta_kw: 0.0 の指令、サイトの status: 9 で実行されなかった DR、consumer 単機サイトへの FCR の指令は数えない。計測欠損の時間と /baseline が未登録の時間は、DR を実行していれば含める'
         dr_total_dispatched_minutes:
           type: integer
           minimum: 0
-          description: 期間サマリ（同上）。打ち切った DR は開始から短縮後の end_time までの実行した時間
+          description: '期間サマリ（同上）。取得期間内に DR 指示を実行した時間を秒で合計し、60 で割って小数点以下を切り捨てた値（分）。打ち切った DR は開始から短縮後の end_time までの実行した時間。サイトの status: 9 で実行されなかった時間と、consumer 単機サイトへの FCR の指令は含めない。計測欠損の時間と /baseline が未登録の時間は、DR を実行していれば含める'
         data:
           type: array
           maxItems: 1488
@@ -1190,7 +1500,9 @@ components:
         scheduled_delta_kw: { type: [number, 'null'] }
         scheduled_fcr_response_kw: { type: [number, 'null'] }
         scheduled_site_kw: { type: [number, 'null'] }
-        scheduled_sku: { type: [string, 'null'] }
+        scheduled_sku:
+          $ref: '#/components/schemas/Sku'
+          description: 予定 SKU（未予定時は null）
 
     ServicePlanResponse:
       type: object
@@ -1254,9 +1566,10 @@ components:
             - dr_cooldown_active
             - compound_breakdown_not_allowed
             - compound_breakdown_max_mismatch
-            - compound_breakdown_value_exceeds_total
             - compound_breakdown_invalid_key
             - compound_breakdown_sign_mismatch
+            - contracted_kw_not_allowed
+            - contracted_kw_must_be_nonzero
         parameter: { type: string }
         received_value: {}
         valid_range: { type: string }
@@ -1283,51 +1596,112 @@ components:
   responses:
     BadRequest:
       description: 400 リクエスト不正
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+        X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+        X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+        X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+        X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     Unauthorized:
       description: 401 認証失敗（JWT 不正・Refresh Token 不正）
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+        X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+        X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+        X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+        X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     TokenExpired:
       description: 498 Access Token 期限切れ（`/auth/refresh` で再取得）
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+        X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+        X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+        X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+        X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     Forbidden:
       description: 403 アクセス権限不足
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+        X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+        X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+        X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+        X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     NotFound:
       description: 404 データなし／非対応／未登録
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+        X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+        X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+        X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+        X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     Conflict:
       description: 409 取り消し不可／VPP 管理中（managed_by_vpp）／冪等キー競合
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+        X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+        X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+        X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+        X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     Gone:
       description: 410 データ量制限超過
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+        X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+        X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+        X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+        X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
-    PreconditionFailed:
+    UnprocessableEntity:
       description: 422 前提条件未満
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+        X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+        X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+        X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+        X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     TooManyRequests:
       description: 429 レートリミット超過
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+        X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+        X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+        X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+        X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     ServiceUnavailable:
-      description: 503 システム故障
+      description: 503 システム異常（一時的に処理できない場合。時間をおいて再送する）
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+        X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
+        X-RateLimit-Remaining: { $ref: '#/components/headers/XRateLimitRemaining' }
+        X-RateLimit-Reset: { $ref: '#/components/headers/XRateLimitReset' }
+        X-RateLimit-Reset-After: { $ref: '#/components/headers/XRateLimitResetAfter' }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
