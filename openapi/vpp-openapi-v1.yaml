@@ -7,24 +7,29 @@ info:
 
     設計原則: VPP API は物理 EMS API v2.4 と**同じ JSON 構造・同じフィールド名**を採用する。
     主な差分は、members 関連フィールド（vpp_id / members[] / member_baselines[] / uncovered_kw など）があることと、site_kw が VPP API にはないこと。
-    アグリゲーターのデータ取得（監視・精算）は VPP API のみで完結する（v1.3 原則。
+    アグリゲーターの実績の取得（監視・精算）は VPP API のみで完結する（v1.3 原則。
     物理 EMS API の直接呼び出しは /baseline 登録・取得・/specifications 参照・スケジュール参照・保守診断に限定。VPP 配下メンバーへの直接の指令は物理 EMS が 409 managed_by_vpp で拒否）。
 
     物理 EMS API v2.4 と一体で運用する前提。
 
     v1.6 主要変更（リクエストの形式に非互換変更なし。値・配分結果が変わる点は docs/vpp-api-v1.md §12）:
     複合商品（sku: compound）で fcr_response_kw が |delta_kw| を超える指定（一次が最大の複合約定）を受け付ける
-    （物理 EMS API v2.4 と同時改版）。delta_kw は約定量ではなく TSO の指令値（原則として約定量が上限。compound では FCR 以外の商品に対する指令値）。
+    （物理 EMS API v2.4 と同時改版）。需給調整市場の SKU（s-frr / frr / rr / rr-fit / compound）では、delta_kw は約定量ではなく指令値
+    （TSO の指令に基づき、アグリゲーターが本 API で渡す値。原則として約定量が上限。compound では FCR 以外の商品に対する指令値）。
     指令を受けるまでの暫定スケジュールは delta_kw: 0.0 で登録する。
     compound_breakdown は ΔkW 約定量の内訳とし、max(|s-frr|, |frr|, |rr|) を |delta_kw| と一致させる検証を廃止した（指令値と約定量の大小は検証しない。
-    compound_breakdown_value_exceeds_total は返さない）。内訳の s-frr / frr / rr の値は 0 以外（0 は 400 compound_breakdown_sign_mismatch）。内訳と contracted_kw の符号は delta_kw と一致しなくてよい
+    compound_breakdown_value_exceeds_total は返さない）。内訳の s-frr / frr / rr の値は 0 以外（0 は 400 compound_breakdown_sign_mismatch）。
+    一次と FCR 以外の 1 商品だけの複合で内訳を渡す場合は、fcr_response_kw キーも含める（含めないとキー数が 1 になり、400 compound_breakdown_invalid_key）。内訳と contracted_kw の符号は delta_kw と一致しなくてよい
     （v1.5 までは内訳を delta_kw と同符号に制限。約定の向きと逆向きの指令にも約定量を渡せる）。複合 ΔkW 約定量は内訳の最大値と fcr_response_kw の大きいほう
     （内訳を省略した場合は |delta_kw| と fcr_response_kw の大きいほう）。
     単独の SKU（s-frr / frr / rr / rr-fit）の約定量を渡す contracted_kw（任意）を追加し、各メンバーへ按分して配信する。
     delta_kw と fcr_response_kw は、それぞれの能力上限で別々にクリップする（v1.5 で受け付けていたリクエストでも、
     fcr_response_kw の配分を |delta_kw| の配分以下に抑えていたメンバー（delta_kw だけが能力超過でクリップされるメンバーなど）では
     fcr_response_kw の配分が減らなくなる。メンバーへ渡す compound_breakdown の値も、クリップ・再按分があったメンバーなどで変わる）。FCR を含む compound でも delta_kw: 0.0 を指定できる。
-    二次調整力①（s-frr）の LFC 信号への追従は API の範囲外。
+    二次調整力①（s-frr）: delta_kw は、アグリゲーターが本 API で渡す、FCR 以外の商品に対する指令値。二次調整力①の LFC 信号を、設備が専用線で TSO から直接受ける構成では、
+    その分はアグリゲーターの指令値に含まれず（本 API の範囲外）、s-frr の指令と、FCR 以外の商品が s-frr だけの compound の指令では、delta_kw は通常 0.0 のまま。アグリゲーターが二次調整力①の分を含む指令値を渡す場合は、delta_kw に含める。
+    どちらになるかは、属地エリアの一般送配電事業者との協議で決まる指令方法による（取引規程別冊（複合約定）別表３）。
+    約定量（contracted_kw、compound_breakdown の s-frr）には、どの場合も二次調整力①を含める。
     上書きの POST は既存スケジュールの contracted_kw / compound_breakdown を引き継がない（上書きのたびに指定する）。
     基準を定格の端に置いて片側だけに応動させる FCR の入札（物理 EMS API §10.4）は、VPP 経由では配分されない。
     按分の丸めは小数第 2 位の四捨五入（丸めの残差は uncovered_kw に含めない）。
@@ -34,6 +39,15 @@ info:
     /auth/refresh に 429 を追加、全オペレーション（/auth/refresh を含む）に 503（システム異常）を補完、required の指定（fcr_active / uncovered_kw / vpp_id など）・値の範囲・active_sku の列挙を
     物理 EMS API の定義とそろえた（物理 EMS API 側は 422 のレスポンス名を UnprocessableEntity に改名）。
     Idempotency-Key は空白だけの値を不可とした（pattern）。/measurements/energy のカウンタ（dr_dispatched_count / dr_total_dispatched_minutes）を required に追加。
+    VPP 集計の compound_breakdown のスキーマ（VppAggregateCompoundBreakdown）と、/status/details の members[] のブロックのスキーマ（VppMemberStatusDetailsBlocks）を新設。
+    本文で必ず返すとしている項目を required に追加（/status の import_power_available / export_power_available、component の status、スケジュール一覧の cancelled_at、
+    /measurements/active_power の VPP 集計の current_kw / baseline_kw / delta_kw と members[].baseline_kw、/measurements/energy の members[] の import_kwh / export_kwh）。
+    enum を追加（レスポンスの interval_seconds など）。VPP 集計の可用量に下限 0 を付けた（上限は付けない）。
+    リクエストの制約を追加（内訳の s-frr / frr / rr が互いに同符号であること、VppControlActivePowerRequest で site_kw と廃止済みの duration_minutes を拒否、
+    MemberUpdateRequest は additionalProperties: false。いずれも本文で 400 としている指定で、API の動作は変わらない）。
+    リクエストの時刻（VppControlActivePowerRequest の start_time / end_time と、スケジュール一覧・DELETE のクエリパラメータ）に末尾 Z の pattern を付け、
+    レスポンスの contracted_kw に 0 以外の制約を付けた（按分の結果が 0 のメンバーは null）。
+    SKU ごとの項目の組み合わせ（専用の error_type がある条件）は、スキーマでは検証しない。
     実行時の再評価（docs/vpp-api-v1.md §6.12）: start_time の時点では必ず按分・クリップを計算し直し、実行中は 60 秒周期でメンバーの status を確認して、
     status の変化またはメンバーの削除があったときだけ計算し直す（応動可能量の変化だけでは計算し直さない）。POST 時の配信を物理 EMS が拒否したメンバー・
     POST 時の配信が failed のメンバー・再配信が通らなかったメンバーの配分は固定し、残りを分配対象のメンバーへ配分する（残りがリクエストの値と逆符号になる場合は 0）。
@@ -43,7 +57,17 @@ info:
     POST 時の配信の拒否・failed で固定していたメンバーは、最初の配信が通らなかったメンバーとして分配対象から外す。
     再評価での最初の配信が通らなかったメンバーは、その再評価の中で分配対象から外して按分し直す（以後も、そのメンバーが停止中になり復帰した場合を除いて戻さない）。
     start_time の再評価で /status を取得できなかったメンバーは、POST 時点の状態と応動可能量のまま扱う。contracted_kw / compound_breakdown の残りが逆符号になる場合も 0。
-    再評価に伴う配信は、残りが 1 分未満のメンバーへは行わない（そのメンバーは直前の配分のまま実行中として扱い、一覧の dispatch_status を更新しない。配信が済んだほかのメンバーの分は更新する）。
+    再評価に伴う配信（再評価に伴う DELETE を含む）は、残りが 1 分未満のメンバーへは行わない（そのメンバーは直前の配分のまま実行中として扱い、一覧の dispatch_status を更新しない。配信が済んだほかのメンバーの分は更新する）。
+    再評価に伴う DELETE の開始時刻は、再配信と同じく、配信する時点を分単位に切り上げた時刻（分の境界ちょうどの場合は、その翌分）。
+    pending から dispatched への遷移は、再配信の有無・成否にかかわらず、start_time の到達で行う（「dispatch_status を変えない・更新しない」は、再評価の結果による skipped_* / failed への変更をしない、という意味）。
+    POST 時の配信、または再評価での最初の配信が、再試行しても配信できない失敗（通信断・タイムアウト・5xx・400 / 422 以外の 4xx）で failed になったメンバーには、
+    当該スケジュールの時間帯の DELETE を配信し（物理 EMS が拒否した場合は、今回の指令のための DELETE を配信しない）、
+    届かなければ 60 秒周期で再試行する（当該メンバーへ、この VPP スケジュールの配信が成功した時点でも再試行を終える）。このメンバーは、DELETE を再試行中かどうかにかかわらず、
+    クライアントの DELETE の「配下メンバーへの連動」の対象に入れる。POST 時の配信で、再試行の遅れにより残り 1 分未満となって登録しなかった failed のメンバーには、
+    取り消す時間帯が残らないため DELETE を配信しないが、クライアントの DELETE の「配下メンバーへの連動」の対象には入れる。
+    再評価での最初の配信が failed になったメンバーに登録が残っていた場合は、DELETE が届くまでの間、VPP 全体の応動量が指令値を一時的に上回ることがある
+    （POST 時の配信が failed のメンバーは、POST 時の配分値を固定して残りだけをほかのメンバーへ配るので、登録が残っていても合計は指令値を超えない）。
+    再配信が、再試行しても配信できない失敗になり、物理 EMS のスケジュールを確認した値が再配信の値だった場合は、再配信が通ったものとして扱う（固定しない）。
     物理 EMS への配信の再試行は回数の上限（最大 3 回）だけを定め、間隔は定めない。派生 Idempotency-Key は同じ配信の再試行にだけ同じキーを使う。
     /measurements/active_power の members[].actual_frequency は number|null（周波数を計測していないメンバー・取得できなかった時刻では null）。
     実行時の uncovered_kw は、リクエストの値から実行中として扱う配分の合計を引いた値（逆符号になる場合は 0）。
@@ -53,10 +77,17 @@ info:
     interval_seconds 省略時の値と一致しないことがある。
     dr_dispatched_count は、物理 EMS API と同じく、切れ目なく続く DR の指令を 1 回と数える（DR の対象メンバーが 1 台以上、DR を実行している時間が
     続いている間を 1 回とする。上書き POST で切れ目なく差し替えた場合、分割で schedule_id が分かれた場合、再評価の再配信で物理 EMS 上の
-    スケジュールが分かれた場合も 1 回。切れ目があれば別の回）。dr_total_dispatched_minutes はメンバーの値の和（メンバーの値は、実行した時間を秒で合計し 60 で割って切り捨て。status: 9 の時間を除く）。
+    スケジュールが分かれた場合も 1 回。切れ目があれば別の回。multi_component メンバーの negawatt-spot の指令で、全 component が skipped_incompatible の時間は、DR を実行していない時間）。dr_total_dispatched_minutes はメンバーの値の和（メンバーの値は、実行した時間を秒で合計し 60 で割って切り捨て。status: 9 の時間を除く）。
     冪等性（Idempotency-Key）: 保存するのは成功（200）のレスポンスだけで、エラーだったキーの再送はあらためて判定する。
     同じキーのリクエストを処理している間に届いた同じキーのリクエストは 409 idempotency_conflict。
+    Idempotency-Key の形式の検証は、保存済みレスポンスの照合・処理中の判定より先に行う。sku の null と省略は、同じ内容とみなす。
     メンバーの削除に伴う取り消しの配信で、物理 EMS が EMS ID 不存在の 404 を返した場合は、取り消す対象がないものとして削除を完了する。
+    時間帯指定の DELETE の end_time の上限を、現在時刻 + 90 日 + 24 時間 に広げた（v1.5 は現在時刻 + 90 日）。
+    エラーの ems_id を、error オブジェクトの中へ移した。
+    /measurements/active_power の VPP 集計の current_kw / baseline_kw / delta_kw は null 不可とした（in_service の全メンバーが計測欠損のタイムスタンプと、
+    in_service のメンバーがないタイムスタンプは data[] に含めない。3 つとも、in_service で current_kw が null でないメンバーだけを合算する）。
+    VPP 集計の active_sku は、active_sku が null のメンバーを除いて判定する。
+    リクエストの検証（400）は、分配可能メンバーなし（503 no_dispatchable_members）より先に判定する。
 
     v1.5 主要変更（非互換変更あり）:
     POST /control/active_power の type: immediate（即座指示）と duration_minutes を廃止
@@ -97,7 +128,7 @@ info:
     v1.2 主要変更: baseline 欠落・配信失敗の dispatch_status（skipped_baseline_missing / failed）追加、
     jepx-da ⇄ jepx-ttv の後勝ち上書き、レートリミット 2 バケット化（参照系 1000/h・制御系 200/h）、
     履歴 API の複合上限（ポイント数 × メンバー数 ≤ 446,400）と ems_ids フィルタ、
-    スケジュール取得範囲を未来 90 日に拡大、active_sku 集約の決定的規則化（不一致時 "mixed"）、
+    スケジュール取得範囲を未来 90 日に拡大、active_sku 集約の決定的規則化（不一致時 mixed）、
     複数 VPP 重複登録の禁止、resource_type の /specifications 突合。
   contact:
     name: 株式会社ナピル ソリューション事業部 EMS開発担当
@@ -434,7 +465,10 @@ paths:
         fcr_response_kw の配分が 0 のメンバーには FCR を配信しない）。
         実行時の uncovered_kw は、リクエストの値から、実行中として扱う配分の合計（(b) で固定した配分と、分配対象のメンバーへの配分の合計。丸める前の値）を引いた値で、
         リクエストの値と逆符号になる場合は 0 とする（残りが逆符号にならない場合は、最終残余と (a) の配分値の合計になる）。
-        配分が変わるメンバーへ、再評価の時刻を分単位に切り上げた時刻から end_time までの指令を上書き POST で再配信する。再評価に伴う配信（再評価での最初の配信を含む）は、
+        配分が変わるメンバーへ、配信する時点（再評価の計算を終えて配信する時点。再試行で遅れた場合は、その配信の時点）を分単位に切り上げた時刻
+        （配信する時点が分の境界ちょうどの場合は、その翌分）から end_time までの指令を上書き POST で再配信する。
+        再評価に伴う DELETE（sku: fcr で fcr_response_kw の配分が 0 になったメンバーへの DELETE と、再評価での最初の配信の失敗に伴う DELETE）の開始時刻も、同じ基準とする。
+        再評価に伴う配信（再評価での最初の配信と、再評価に伴う DELETE を含む）は、
         評価の時点でも、再試行で遅れた結果でも、残りが 1 分未満なら行わない（通らなかった配信として扱わず、配分を固定せず、failed にもしない）。
         再試行の遅れで一部のメンバーだけが残り 1 分未満になった場合は、そのメンバーへの配信だけを行わず、そのメンバーの分はスケジュール一覧の dispatch_status を更新しない。
         同じ再評価でほかのメンバーへの配信が済んでいる分は、通常どおり一覧の uncovered_kw / dispatch_status を更新する。配信しなかったメンバーは、
@@ -442,26 +476,44 @@ paths:
         再配信が通らなかったメンバー（物理 EMS が拒否した、または再試行のうえ配信に失敗した。
         consumer 単機メンバーでは DR 指示のチェックで拒否されることがある）は、物理 EMS に残っている直前の配分のまま実行中として扱い
         （dispatch_status は変えず、uncovered_kw に積まない）、残りをほかのメンバーへ按分し直して再配信する。
-        固定する値（直前の配分）は、物理 EMS が拒否した場合（400 / 422）は、VPP が直前に配信して成功した配分。応答が得られない失敗の場合は、
-        物理 EMS API の GET /control/active_power/schedules で当該時間帯のスケジュールを確認した値（確認もできない場合は、直前に配信して成功した配分とみなす）。
+        固定する値（直前の配分）は、物理 EMS が拒否した場合（400 / 422）は、VPP が直前に配信して成功した配分。再試行しても配信できない失敗（通信断・タイムアウト・5xx・400 / 422 以外の 4xx）の場合は、
+        物理 EMS API の GET /control/active_power/schedules で当該時間帯のスケジュールを確認した値（確認できた値が再配信の値だった場合は、再配信が通ったものとして扱い、固定しない。
+        確認もできない場合は、直前に配信して成功した配分とみなす）。
         (c) 再評価での最初の配信（物理 EMS にこの VPP スケジュールの指令がないメンバーへの配信）が通らなかったメンバーは、その再評価の中で分配対象から外して
         按分し直す（failed。物理 EMS が拒否した場合は skipped_incompatible + skip_reason。配分値は 0 として扱い、以後の再評価でも、
         そのメンバーが停止中になり復帰した場合を除いて、分配対象に戻さない）。
-        応答が得られない失敗の場合は、当該時間帯の DELETE（時間帯指定）を配信し、届かなければ 60 秒周期で再試行する
-        （この DELETE を再試行中のメンバーは、クライアントの DELETE の「配下メンバーへの連動」の対象に入れる）。
+        再試行しても配信できない失敗の場合は、当該時間帯の DELETE（時間帯指定）を配信し、届かなければ 60 秒周期で再試行する
+        （このメンバーは、DELETE を再試行中かどうかにかかわらず、クライアントの DELETE の「配下メンバーへの連動」の対象に入れる）。
+        POST 時の配信が、再試行しても配信できない失敗（通信断・タイムアウト・5xx・400 / 422 以外の 4xx）で failed になったメンバーは、
+        物理 EMS に登録が残っている可能性があるので、(c) と同じく、当該スケジュールの時間帯の DELETE（時間帯指定）を配信し、届かなければ 60 秒周期で再試行する
+        （終了条件と確認方法は docs/vpp-api-v1.md §6.14.2 と同じ。DELETE が届いた時点、取り消す時間帯の全体が当該メンバーへ配信された新しい指令で覆われた時点、
+        取り消す時間帯の終了時刻を過ぎた時点、当該メンバーを VPP から削除した時点のほか、当該メンバーへ、この VPP スケジュールの配信（再評価による再配信）が成功した時点でも終える
+        （成功した配信より後に、その DELETE を配信しない）。(c) の DELETE も同じ）。
+        既存スケジュールと重ならない新規 POST の場合も配信する。
+        POST 時の配信で、再試行の遅れにより残りが 1 分未満となって登録しなかった failed のメンバーには、この DELETE を配信しない（取り消す時間帯が残らないため）。
+        前の試行が物理 EMS に登録されている可能性はあるので、クライアントの DELETE の「配下メンバーへの連動」の対象には入れる
+        （取り消しの時刻が end_time より前であれば、時間帯指定の DELETE が届く。対象がなくても 200）。
+        POST 時の配信が failed のメンバーに登録が残っていた場合、当該メンバーは、DELETE が届くまで POST 時の配分で応動する（uncovered_kw には積まれたまま。
+        実際の状態は、当該メンバーの /status/details の dispatched_delta_kw で確認できる）。
+        物理 EMS が拒否した場合（400 / 422。登録されていない。待機指令を物理 EMS が拒否した failed を含む）は、今回の指令のための DELETE を配信しない
+        （既存スケジュールと重なる上書きでは、skipped_* / failed のメンバーにも、上書きされた時間帯の DELETE を配信する。docs/vpp-api-v1.md §6.14.2）。
+        このメンバーは、DELETE を再試行中かどうかにかかわらず、クライアントの DELETE の「配下メンバーへの連動」の対象にも入れる（(c) と同じ例外）。
         配信の順序は、新しく配信するメンバーへの配信の結果を確認してから、ほかのメンバーの減額を再配信する。
         固定は、スケジュールの終了、メンバーの削除、またはそのメンバーが停止中になるまで続く。固定したメンバーが停止中の間は、固定を外して通常の停止メンバーと
         同じ扱いにする（skipped_out_of_service。その配分をほかの分配対象のメンバーへ再按分し、配分しきれない分は uncovered_kw に積む）。
         復帰を検知した再評価で、通常の復帰メンバーと同じく分配対象に戻して計算し直し、配信を試みる。復帰後の配信が通らなかった場合、
-        (b) で固定していたメンバーは、あらためて (b) として固定し、dispatch_status をdispatchedに戻す。
-        (a) で固定していたメンバーは、再評価での最初の配信に当たり、(c) として扱う（POST 時にタイムアウトで failed になったメンバーは、物理 EMS に登録が
-        残っている可能性があるので、応答が得られない場合の当該時間帯の DELETE の配信は、この場合にも当てはまる）。
+        (b) で固定していたメンバーは、あらためて (b) として固定し、dispatch_status を dispatched に戻す。
+        (a) で固定していたメンバーは、再評価での最初の配信に当たり、(c) として扱う（復帰後の配信が、再試行しても配信できない失敗になった場合は、
+        (c) の当該時間帯の DELETE の配信が、この場合にも当てはまる）。
         (c) のメンバーも、停止中になり復帰した場合は、通常の復帰メンバーとして分配対象に戻し、配信を試みる（通らなければ、あらためて (c)）。
         (a)・(b) の固定を戻さない・変えないのは、そのメンバーが停止中になった場合を除く。
         停止中になったメンバーには再配信しない（物理 EMS は status: 9 の間は実行せず、復帰した時点から残りを実行する）。復帰から再配信が届くまでの間
         （再試行にかかる時間を含む。再試行は最大 3 回）と、再配信が通らなかったことが確定し、按分し直した再配信が届くまでの間は、
-        VPP 全体の応動量が指令値を一時的に上回ることがある。start_time の再評価による再配信は start_time の翌分からの登録になり、
+        VPP 全体の応動量が指令値を一時的に上回ることがある。(c) の、再試行しても配信できない失敗で failed になったメンバーに登録が残っていた場合の、DELETE が届くまでの間も同じ
+        （配分を 0 として全量をほかのメンバーへ按分しているので、当該メンバーの応動が重なる。実際の状態は、当該メンバーの /status/details の dispatched_delta_kw で確認できる。
+        (a) の POST 時の配信が failed のメンバーは、POST 時の配分値を固定して残りだけをほかのメンバーへ配るので、登録が残っていても合計は指令値を超えない）。start_time の再評価では、配信は start_time を過ぎてからになるので、再配信は start_time の翌分からの登録になり、
         最初の 1 分は POST 時点の配分のまま実行される（いずれも許容する）。
+        1 分間のスケジュール（end_time = start_time + 1 分）では、start_time の再評価による配信は常に残り 1 分未満になり、行われない（POST 時点の配分のまま）。
         VPP が物理 EMS への配信に付ける派生 Idempotency-Key は、VPP スケジュール × メンバー × 配信の回（POST 時、各再評価、各取り消し）ごとに一意とし、
         同じ配信の再試行にだけ同じキーを使う（クライアントが Idempotency-Key を付けなかった指令でも、VPP が生成する）。
         同じ再評価の中で、(b)・(c) の確定後に按分し直して、同じメンバーへ内容の違う指令を配信する場合は、別の配信として別のキーを使う。
@@ -528,12 +580,12 @@ paths:
         - $ref: '#/components/parameters/XRequestId'
         - name: start_time_from
           in: query
-          schema: { type: string, format: date-time }
-          description: 取得対象スケジュールの最早 start_time（現在時刻 - 30 日 以降。範囲外は 400 schedule_query_out_of_range）
+          schema: { type: string, format: date-time, pattern: 'Z$' }
+          description: 取得対象スケジュールの最早 start_time（現在時刻 - 30 日 以降。範囲外は 400 schedule_query_out_of_range。start_time_to より後の場合は 400 invalid_parameter）
         - name: start_time_to
           in: query
-          schema: { type: string, format: date-time }
-          description: 取得対象スケジュールの最遅 start_time（現在時刻 + 90 日 以前。範囲外は 400 schedule_query_out_of_range）
+          schema: { type: string, format: date-time, pattern: 'Z$' }
+          description: 取得対象スケジュールの最遅 start_time（現在時刻 + 90 日 以前。範囲外は 400 schedule_query_out_of_range。start_time_from より前の場合は 400 invalid_parameter）
       responses:
         '200':
           description: 成功
@@ -563,13 +615,18 @@ paths:
         取り消しの時刻は、受付時刻+1分を分単位に切り上げた時刻（POST の start_time の下限と同じ決め方で、物理 EMS API も同じ。メンバーの登録・削除に伴う取り消しも同じ。物理 EMS は VPP が指定した時刻で打ち切る）。開始前のスケジュールは削除し、実行中のスケジュールは打ち切る
         （end_time を取り消しの時刻に短縮、schedule_id は継承、cancelled_at を設定）。取り消しをしていないスケジュールが取り消しの時刻までに終了する場合（完了済みを含む）は 409 schedule_not_deletable。
         取り消してから 24 時間以内の schedule_id 指定の再送（打ち切り済みで end_time が取り消しの時刻以前のスケジュール、または削除した schedule_id）は 200（affected_schedules と members は空配列。
-        それより後は、打ち切り済みのスケジュールは 409、削除した schedule_id は 404）。実行済みのスケジュール（完了済み・打ち切り済み）は削除できず、履歴として残る。メンバーの物理 EMS へ取り消しが届かない場合は、
+        それより後は、打ち切り済みのスケジュールは 409、削除した schedule_id は 404）。実行済みの部分（完了済みのスケジュールと、打ち切りまでの部分のうち、実行済みの部分）は削除できず、履歴として残る。メンバーの物理 EMS へ取り消しが届かない場合は、
         VPP が最初に決めた時間帯のまま 60 秒周期で再試行する（members[].cancel_status: pending。クライアントは再送しない。届かない場合には、通信断・タイムアウト・5xx のほか、
         物理 EMS の 401 / 403 / 404 / 409 / 429 / 498 の応答を含む）。連動して取り消す対象は、当該スケジュールから配信したスケジュールが物理 EMS 上にある全メンバーで、
         物理 EMS に登録していないメンバー（スキップされ、実行時の再評価でも配信されていないメンバー）は対象外（members[] にも含めない）。
-        例外として、実行時の再評価での最初の配信が応答が得られないまま失敗し、当該時間帯の DELETE を再試行中のメンバーは、
-        物理 EMS に登録が残っている可能性があるため、対象に入れる（docs/vpp-api-v1.md §6.12.4 の (c)）。
+        例外として、POST 時の配信が、再試行しても配信できない失敗（通信断・タイムアウト・5xx・400 / 422 以外の 4xx）で failed になったメンバー
+        （docs/vpp-api-v1.md §6.12.4 の (a)）と、実行時の再評価での最初の配信が、再試行しても配信できない失敗で failed になったメンバー（同 (c)）は、
+        物理 EMS に登録が残っている可能性があるため、当該時間帯の DELETE を再試行中かどうかにかかわらず、全員を対象に入れる
+        （時間帯指定の DELETE は対象がなくても 200 なので害がなく、遅れて届いた POST の登録も取り消せる）。
+        POST 時の配信で、再試行の遅れにより残りが 1 分未満となって登録しなかった failed のメンバー（POST 時の DELETE は、取り消す時間帯が残らないため配信していない）も、
+        前の試行が物理 EMS に登録されている可能性があるので、対象に入れる（取り消しの時刻が end_time より前であれば、時間帯指定の DELETE が届く）。
         上書きの POST に伴う旧スケジュールの打ち切り（新しい指令が skipped_* / failed のメンバー）も、届かない場合は 60 秒周期で再試行する（cancel_status は付かない。docs/vpp-api-v1.md §6.14.2）。
+        上書き・実行時の再評価に伴う打ち切りの開始時刻は VPP が指定する（新しい指令の start_time。再評価に伴う DELETE では、再配信と同じく、配信する時点を分単位に切り上げた時刻（分の境界ちょうどの場合は、その翌分））。
         時間帯指定は、時間帯にかかるスケジュールを後勝ちルールの分割と同じ切り出しで削除・短縮・分割する（該当なしは 200 で
         affected_schedules が空配列）。取り消した後、各物理 EMS は指令のない状態（自律運転）に移行する。
         ベースラインを保持して待機させる場合は、待機指令（type: schedule、sku: null、delta_kw: 0.0）を POST する（docs/vpp-api-v1.md §7.2）。
@@ -586,12 +643,12 @@ paths:
           in: query
           required: false
           description: 取り消す時間帯の開始時刻（時間帯指定、1 分単位）。省略時、または取り消しの時刻より前の場合は取り消しの時刻から
-          schema: { type: string, format: date-time }
+          schema: { type: string, format: date-time, pattern: 'Z$' }
         - name: end_time
           in: query
           required: false
           description: 取り消す時間帯の終了時刻（時間帯指定では必須、1 分単位。取り消しの時刻より後、現在時刻 + 90 日 + 24 時間 以前）
-          schema: { type: string, format: date-time }
+          schema: { type: string, format: date-time, pattern: 'Z$' }
       responses:
         '200':
           description: 取り消し成功
@@ -741,7 +798,7 @@ components:
         minLength: 1
         maxLength: 128
         pattern: '^[\x21-\x7E]([\x20-\x7E]*[\x21-\x7E])?$'
-      description: 冪等性キー（任意。最大 128 文字の ASCII 印刷可能文字、24 時間保持、VPP ID 単位）。空白だけの値は不可（先頭と末尾は空白以外の文字。途中の空白は可。形式に合わない値は 400 invalid_parameter）。保存するのは成功（200）のレスポンスだけで、保存済みのレスポンスがあるキーの再送は、同一リクエスト本文（JSON として解釈した値で比較。数値は値として比較し、1500 と 1500.0 は同じ）なら保存済みのレスポンスを返し、内容が違えば 409 idempotency_conflict。エラーだったキーの再送は、あらためて判定する。同じキーのリクエストを処理している間に届いた同じキーのリクエストは 409 idempotency_conflict
+      description: 冪等性キー（任意。最大 128 文字の ASCII 印刷可能文字、24 時間保持、VPP ID 単位）。空白だけの値は不可（先頭と末尾は空白以外の文字。途中の空白は可。形式に合わない値は 400 invalid_parameter。形式の検証は、保存済みレスポンスの照合・処理中の判定より先に行う）。保存するのは成功（200）のレスポンスだけで、保存済みのレスポンスがあるキーの再送は、同一リクエスト本文（JSON として解釈した値で比較。数値は値として比較し、1500 と 1500.0 は同じ。「null は未指定と同じ扱い」としている項目（sku / compound_breakdown / contracted_kw）は、null と省略を同じ内容とみなす）なら保存済みのレスポンスを返し、内容が違えば 409 idempotency_conflict。エラーだったキーの再送は、あらためて判定する。同じキーのリクエストを処理している間に届いた同じキーのリクエストは 409 idempotency_conflict
     XRequestId:
       name: X-Request-Id
       in: header
@@ -755,7 +812,7 @@ components:
       description: クライアント側追跡用 ID（リクエストで X-Request-Id を指定した場合に返却）
       schema: { type: string }
     XRateLimitLimit:
-      description: 上限リクエスト数（呼び出したエンドポイントが属するバケットの上限。参照系 1000 / 制御系 200）
+      description: 上限リクエスト数（呼び出したエンドポイントが属するバケットの上限。参照系 1000 / 制御系 200。/auth/refresh は Refresh Token 単位で 1000 回/時（2 つのバケットとは独立））
       schema: { type: integer }
     XRateLimitRemaining:
       description: 残りリクエスト数
@@ -826,12 +883,12 @@ components:
     Sku:
       type: [string, 'null']
       enum: [fcr, s-frr, frr, rr, rr-fit, compound, jepx-da, jepx-ttv, negawatt-spot, null]
-      description: 'null は市場応札を伴わない運用指令（充電・放電・待機等）'
+      description: 'null は市場応札を伴わない運用指令（充電・放電・待機等）。リクエストでは、null は未指定と同じ扱い'
 
     VppActiveSku:
       type: [string, 'null']
       enum: [fcr, s-frr, frr, rr, rr-fit, compound, jepx-da, jepx-ttv, negawatt-spot, mixed, null]
-      description: 'VPP 集約の応動中 SKU（Sku の値 + "mixed" + null）。active_sku が null のメンバーを除いた in_service メンバーで判定し、一致する場合は当該値、不一致の場合は "mixed"、全メンバーが null なら null'
+      description: 'VPP 集約の応動中 SKU（Sku の値 + mixed + null）。active_sku が null のメンバーを除いた in_service メンバーで判定し、一致する場合は当該値、不一致の場合は mixed、全メンバーが null なら null'
 
     DispatchStatus:
       type: string
@@ -845,13 +902,14 @@ components:
         - pending
       description: |
         dispatched: 実行時刻を迎え、物理 EMS で実行対象となった。skipped_incompatible には、sku: fcr で FCR の配分が 0 のメンバーを含む。pending: 物理 EMS に登録済み・実行時刻前。
+        pending から dispatched への遷移は、再配信の有無・成否にかかわらず、start_time の到達で行う（下の「変えない」「更新しない」は、再評価の結果による skipped_* / failed への変更をしない、という意味。docs/vpp-api-v1.md §6.12.5）。
         POST のレスポンスでは pending / skipped_* / failed のいずれか。スケジュール一覧（GET /control/active_power/schedules）では、
         実行時刻以降は実行時の再評価の結果に更新する（start_time の時点と、実行中にメンバーの status の変化または削除があって計算し直した時点で更新し、
         終了後は終了時点の値。members[].delta_kw / fcr_response_kw は POST 時点の値のまま）。再評価で再配信が通らなかったメンバーの dispatch_status は変えない
         （直前の配分のまま実行中として扱う。docs/vpp-api-v1.md §6.12.4）。再評価での最初の配信が通らなかったメンバーは failed
         （物理 EMS が拒否した場合は skipped_incompatible）、配分を固定していたメンバーが停止中の間は skipped_out_of_service。
         配分を固定していたメンバーが停止して skipped_out_of_service になり、復帰後の再配信が通らず再び固定した場合は、
-        dispatchedに戻す。
+        dispatched に戻す。
         再評価に伴う配信を、残りが 1 分未満のため行わなかったメンバーの分は更新しない。
         複数のスキップ理由に該当する場合は skipped_out_of_service > skipped_weight_zero > skipped_incompatible > skipped_baseline_missing の順で 1 つを返す。
         skipped_baseline_missing: 実行時再評価で baseline 未指定（待機指令は対象外）。
@@ -864,15 +922,28 @@ components:
       type: object
       description: |
         複合商品の ΔkW 約定量の内訳。キーは fcr_response_kw / s-frr / frr / rr の 2 つ以上の組み合わせ。
+        一次と FCR 以外の 1 商品だけの複合で内訳を渡す場合は、fcr_response_kw キーも含める（含めないとキー数が 1 になり、400 compound_breakdown_invalid_key）。
         s-frr / frr / rr の値と |delta_kw| の大小は検証しない（fcr_response_kw も |delta_kw| を超えてよい）。
         リクエストと各メンバーへの配信値では、fcr_response_kw キーを含む場合はトップレベルの fcr_response_kw と一致
-        （/measurements/active_power の VPP 集計値はメンバーの合算のため、当てはまらない）。
+        （/measurements/active_power の VPP 集計値は、値の範囲のない VppAggregateCompoundBreakdown に定義する）。
         複合 ΔkW 約定量は max(|s-frr|, |frr|, |rr|) と fcr_response_kw の大きいほう。
         fcr_response_kw は 0 より大きい値、s-frr / frr / rr は 0 以外で互いに同符号（符号で約定の方向を示す。delta_kw の符号とは独立）。
         違反は 400 compound_breakdown_max_mismatch（fcr_response_kw キーの不一致。トップレベルが未指定の場合を含む）/ compound_breakdown_sign_mismatch（符号の不一致、値 0、fcr_response_kw が 0 以下）。
+        オブジェクトでない場合と、値の型（数値以外）・範囲（±999999.9 を超える）・小数の桁の不正は 400 invalid_parameter。
       minProperties: 2
       propertyNames:
         enum: [fcr_response_kw, s-frr, frr, rr]
+      anyOf:
+        - description: s-frr / frr / rr は、指定されたキーがすべて正（互いに同符号）
+          properties:
+            s-frr: { exclusiveMinimum: 0 }
+            frr: { exclusiveMinimum: 0 }
+            rr: { exclusiveMinimum: 0 }
+        - description: s-frr / frr / rr は、指定されたキーがすべて負（互いに同符号）
+          properties:
+            s-frr: { exclusiveMaximum: 0 }
+            frr: { exclusiveMaximum: 0 }
+            rr: { exclusiveMaximum: 0 }
       properties:
         fcr_response_kw:
           type: number
@@ -881,8 +952,34 @@ components:
         s-frr: { type: number, minimum: -999999.9, maximum: 999999.9, not: { const: 0 } }
         frr: { type: number, minimum: -999999.9, maximum: 999999.9, not: { const: 0 } }
         rr: { type: number, minimum: -999999.9, maximum: 999999.9, not: { const: 0 } }
-      additionalProperties:
-        type: number
+      additionalProperties: false
+
+    VppAggregateCompoundBreakdown:
+      type: object
+      description: |
+        /measurements/active_power の VPP 集計値の compound_breakdown（メンバーの compound_breakdown の合算）。
+        合算のため、丸めや、配分を固定したメンバーの分で、リクエストの上限（±999999.9）を超え得る。値の範囲は付けない。
+        キーは fcr_response_kw / s-frr / frr / rr の 2 つ以上の組み合わせ。fcr_response_kw は 0 より大きい値、s-frr / frr / rr は 0 以外で互いに同符号。
+      minProperties: 2
+      propertyNames:
+        enum: [fcr_response_kw, s-frr, frr, rr]
+      anyOf:
+        - description: s-frr / frr / rr は、指定されたキーがすべて正（互いに同符号）
+          properties:
+            s-frr: { exclusiveMinimum: 0 }
+            frr: { exclusiveMinimum: 0 }
+            rr: { exclusiveMinimum: 0 }
+        - description: s-frr / frr / rr は、指定されたキーがすべて負（互いに同符号）
+          properties:
+            s-frr: { exclusiveMaximum: 0 }
+            frr: { exclusiveMaximum: 0 }
+            rr: { exclusiveMaximum: 0 }
+      properties:
+        fcr_response_kw: { type: number, exclusiveMinimum: 0 }
+        s-frr: { type: number, not: { const: 0 } }
+        frr: { type: number, not: { const: 0 } }
+        rr: { type: number, not: { const: 0 } }
+      additionalProperties: false
 
     # ========== メンバー管理 ==========
 
@@ -956,7 +1053,7 @@ components:
 
     MemberUpdateRequest:
       type: object
-      description: 変更したい項目のみ指定。ems_id / resource_type / 廃止フィールドは指定不可
+      description: 変更したい項目のみ指定。ems_id / resource_type / 廃止フィールドは指定不可（400 invalid_parameter。スキーマでは additionalProperties を false として拒否する）
       properties:
         allocation_weight:
           type: number
@@ -965,6 +1062,7 @@ components:
         label:
           type: string
           maxLength: 64
+      additionalProperties: false
 
     MemberUpdateResponse:
       type: object
@@ -994,7 +1092,7 @@ components:
 
     VppMemberStatus:
       type: object
-      required: [ems_id, status, current_kw, baseline_kw, delta_kw, dispatched_delta_kw, fcr_active, has_warning, measure_timestamp]
+      required: [ems_id, status, current_kw, baseline_kw, delta_kw, dispatched_delta_kw, import_power_available, export_power_available, fcr_active, has_warning, measure_timestamp]
       description: |
         概要 /status のメンバー要素（フラット構造、docs/vpp-api-v1.md §5）。
         種別固有項目（import_energy_available / export_energy_available / dr_active 等）の有無はメンバーごとに変動する
@@ -1005,23 +1103,23 @@ components:
         status: { type: integer, enum: [0, 9] }
         fcr_active: { type: integer, enum: [0, 1] }
         dr_active: { type: [integer, 'null'], enum: [0, 1, null] }
-        current_kw: { type: [number, 'null'], description: '計測欠損時は null' }
+        current_kw: { type: [number, 'null'], minimum: -999999.9, maximum: 999999.9, description: '計測欠損時は null' }
         baseline_kw:
           type: number
           description: 物理 EMS /status から引き当てた値（consumer 単機メンバーと、negawatt-spot の指令の実行中の multi_component メンバーは /baseline 登録値で、未登録のスロットは 0。その他は実行中の schedule の baseline_kw で、未指定、または実行中の schedule がなければ 0）
         delta_kw: { type: [number, 'null'] }
         dispatched_delta_kw: { type: [number, 'null'] }
-        import_energy_available: { type: [number, 'null'] }
-        export_energy_available: { type: [number, 'null'] }
-        import_power_available: { type: number, description: 'multi_component メンバーは、物理 EMS のサイト全体の値（component の可用電力の合計を、連系点の上限 site_import_max_kw で頭打ちにした値）' }
-        export_power_available: { type: number, description: 'multi_component メンバーは、物理 EMS のサイト全体の値（component の可用電力の合計を、連系点の上限 site_export_max_kw で頭打ちにした値）' }
+        import_energy_available: { type: [number, 'null'], minimum: 0 }
+        export_energy_available: { type: [number, 'null'], minimum: 0 }
+        import_power_available: { type: number, minimum: 0, description: 'multi_component メンバーは、物理 EMS のサイト全体の値（component の可用電力の合計を、連系点の上限 site_import_max_kw で頭打ちにした値）' }
+        export_power_available: { type: number, minimum: 0, description: 'multi_component メンバーは、物理 EMS のサイト全体の値（component の可用電力の合計を、連系点の上限 site_export_max_kw で頭打ちにした値）' }
         output_control_limit: { type: [integer, 'null'], minimum: 0, maximum: 100 }
         has_warning: { type: integer, enum: [0, 1] }
         measure_timestamp: { type: [string, 'null'], format: date-time }
 
     VppMemberComponentStatus:
       type: object
-      required: [component_id, component_type]
+      required: [component_id, component_type, status]
       description: |
         multi_component メンバーの component 個別状態（?include_components=true 指定時のみ）。
         各ブロックの定義は物理 EMS API（docs/ems-openapi-v2.md）§9.2.2 の components[] と同一
@@ -1034,7 +1132,7 @@ components:
           type: object
           description: current_kw（受電+/送電-）等の kW 系ブロック
           properties:
-            current_kw: { type: [number, 'null'] }
+            current_kw: { type: [number, 'null'], minimum: -999999.9, maximum: 999999.9 }
             baseline_kw: { type: number }
             delta_kw: { type: [number, 'null'] }
             output_control_limit: { type: [integer, 'null'], minimum: 0, maximum: 100 }
@@ -1044,17 +1142,17 @@ components:
         capacity:
           type: object
           properties:
-            import_energy_available: { type: [number, 'null'] }
-            export_energy_available: { type: [number, 'null'] }
-            import_power_available: { type: number }
-            export_power_available: { type: number }
+            import_energy_available: { type: [number, 'null'], minimum: 0 }
+            export_energy_available: { type: [number, 'null'], minimum: 0 }
+            import_power_available: { type: number, minimum: 0 }
+            export_power_available: { type: number, minimum: 0 }
         resource_state:
           type: object
           properties:
             soc: { type: [number, 'null'], minimum: 0, maximum: 100 }
-            irradiance_w_m2: { type: [number, 'null'] }
+            irradiance_w_m2: { type: [number, 'null'], minimum: 0, maximum: 1500 }
             dr_active: { type: [integer, 'null'], enum: [0, 1, null] }
-            dr_target_reduction_kw: { type: [number, 'null'] }
+            dr_target_reduction_kw: { type: [number, 'null'], minimum: 0 }
             dr_actual_reduction_kw: { type: [number, 'null'] }
 
     VppMemberStatusDetails:
@@ -1072,7 +1170,7 @@ components:
             status: { type: integer, enum: [0, 9] }
             active_sku:
               $ref: '#/components/schemas/Sku'
-              description: 'メンバー個別の応動中 SKU（非応動時・status 9 の間は null、複合応動中は "compound"）'
+              description: 'メンバー個別の応動中 SKU（非応動時・status: 9 の間は null、複合応動中は compound）'
             last_dispatch_status: { $ref: '#/components/schemas/LastDispatchStatus' }
             has_warning: { type: integer, enum: [0, 1] }
             measure_timestamp: { type: [string, 'null'], format: date-time }
@@ -1080,11 +1178,11 @@ components:
               type: array
               items: { $ref: '#/components/schemas/VppMemberComponentStatus' }
               description: '?include_components=true 指定時のみ返却（multi_component メンバー、v1.3）'
-        - $ref: '#/components/schemas/VppStatusDetailsBlocks'
+        - $ref: '#/components/schemas/VppMemberStatusDetailsBlocks'
 
     VppStatusResponse:
       type: object
-      required: [vpp_id, status, current_kw, baseline_kw, delta_kw, dispatched_delta_kw, fcr_active, has_warning, members, timestamp]
+      required: [vpp_id, status, current_kw, baseline_kw, delta_kw, dispatched_delta_kw, import_power_available, export_power_available, fcr_active, has_warning, members, timestamp]
       description: |
         概要（フラット構造）。top-level は配下 in_service メンバーの稼働中合算（VPP 内に保管しない派生値）。
         baseline_kw / delta_kw / dispatched_delta_kw は v1.2 で概要にも含める（応動乖離の一覧監視 KPI）。
@@ -1100,10 +1198,10 @@ components:
         baseline_kw: { type: number }
         delta_kw: { type: [number, 'null'] }
         dispatched_delta_kw: { type: [number, 'null'] }
-        import_energy_available: { type: [number, 'null'], description: 'in_service の battery メンバーがない場合は null' }
-        export_energy_available: { type: [number, 'null'], description: 'in_service の battery メンバーがない場合は null' }
-        import_power_available: { type: number }
-        export_power_available: { type: number }
+        import_energy_available: { type: [number, 'null'], minimum: 0, description: 'battery メンバーと、battery component を含む multi_component メンバー（値が null でないメンバー）の合算。in_service のメンバーに該当がない場合は null' }
+        export_energy_available: { type: [number, 'null'], minimum: 0, description: 'battery メンバーと、battery component を含む multi_component メンバー（値が null でないメンバー）の合算。in_service のメンバーに該当がない場合は null' }
+        import_power_available: { type: number, minimum: 0 }
+        export_power_available: { type: number, minimum: 0 }
         has_warning: { type: integer, enum: [0, 1], description: '配下に警告のあるメンバーが 1 台以上あれば 1（OR 集約。停止中のメンバーも含めて集約する）' }
         members:
           type: array
@@ -1113,47 +1211,73 @@ components:
     VppStatusDetailsBlocks:
       type: object
       description: |
-        /status/details の 5 ブロック構造。VPP 集計値（top-level）と members[] 各要素で共用する
-        （物理 EMS API（docs/ems-openapi-v2.md）§9.2.2 の StatusDetailsBlocks と同一のブロック配置）。
-        output_control_limit / output_control_reason・resource_state の種別固有項目はメンバー要素でのみ返却され、
+        /status/details の VPP 集計値（top-level）のブロック（物理 EMS API（docs/ems-openapi-v2.md）§9.2.2 の StatusDetailsBlocks と同じブロック配置）。
+        members[] 各要素のブロックは VppMemberStatusDetailsBlocks に定義する（集計値は合算で超え得るため、current_kw の範囲と可用量の上限を付けない。可用量の下限は 0）。
+        output_control_limit / output_control_reason・resource_state の種別固有項目（soc など）はメンバー要素でのみ返却し、
         VPP 集計値には合算しない。将来枠 reactive_power / tso_dispatch_detail は現行版ではキー自体を返却しない。
       properties:
         active_power:
           type: object
           properties:
-            current_kw: { type: [number, 'null'], description: '計測欠損時は null' }
+            current_kw: { type: [number, 'null'], description: '全 in_service メンバーが計測欠損の場合は null' }
             baseline_kw: { type: number }
             delta_kw: { type: [number, 'null'] }
             dispatched_delta_kw: { type: [number, 'null'] }
             fcr_active: { type: integer, enum: [0, 1] }
             fcr_response_kw: { type: [number, 'null'] }
-            output_control_limit:
-              type: [integer, 'null']
-              minimum: 0
-              maximum: 100
-              description: メンバー要素でのみ返却（VPP 集計値には合算しない）
-            output_control_reason:
-              type: [string, 'null']
-              enum: [fit_curtailment, non_firm_congestion, manual, other, null]
-              description: メンバー要素でのみ返却（物理 EMS API と同じく active_power ブロックに配置）
         capacity:
           type: object
           properties:
-            import_energy_available: { type: [number, 'null'] }
-            export_energy_available: { type: [number, 'null'] }
-            import_power_available: { type: number }
-            export_power_available: { type: number }
+            import_energy_available: { type: [number, 'null'], minimum: 0, description: 'battery メンバーと、battery component を含む multi_component メンバー（値が null でないメンバー）の合算。in_service のメンバーに該当がない場合は null' }
+            export_energy_available: { type: [number, 'null'], minimum: 0, description: 'battery メンバーと、battery component を含む multi_component メンバー（値が null でないメンバー）の合算。in_service のメンバーに該当がない場合は null' }
+            import_power_available: { type: number, minimum: 0 }
+            export_power_available: { type: number, minimum: 0 }
         resource_state:
           type: object
           properties:
             dr_active:
               type: [integer, 'null']
               enum: [0, 1, null]
-              description: 'メンバー要素は当該メンバーの DR 削減モード実行状態（consumer を含まないメンバーは null）。VPP 集計値は in_service のメンバーの OR 集約で、in_service のメンバーに、consumer または consumer component を含む multi_component がない場合は null（停止中のメンバーは数えない）'
-            dr_target_reduction_kw: { type: [number, 'null'] }
+              description: 'in_service のメンバーの OR 集約。in_service のメンバーに、consumer または consumer component を含む multi_component がない場合は null（停止中のメンバーは数えない）'
+
+    VppMemberStatusDetailsBlocks:
+      type: object
+      description: |
+        /status/details の members[] 各要素のブロック（VPP 集計値と同じブロック配置。値の範囲は物理 EMS API の定義と同じ）。
+        将来枠 reactive_power / tso_dispatch_detail は現行版ではキー自体を返却しない。
+      properties:
+        active_power:
+          type: object
+          properties:
+            current_kw: { type: [number, 'null'], minimum: -999999.9, maximum: 999999.9, description: '計測欠損時は null' }
+            baseline_kw: { type: number }
+            delta_kw: { type: [number, 'null'] }
+            dispatched_delta_kw: { type: [number, 'null'] }
+            fcr_active: { type: integer, enum: [0, 1] }
+            fcr_response_kw: { type: [number, 'null'] }
+            output_control_limit: { type: [integer, 'null'], minimum: 0, maximum: 100 }
+            output_control_reason:
+              type: [string, 'null']
+              enum: [fit_curtailment, non_firm_congestion, manual, other, null]
+              description: 物理 EMS API と同じく active_power ブロックに配置
+        capacity:
+          type: object
+          properties:
+            import_energy_available: { type: [number, 'null'], minimum: 0 }
+            export_energy_available: { type: [number, 'null'], minimum: 0 }
+            import_power_available: { type: number, minimum: 0 }
+            export_power_available: { type: number, minimum: 0 }
+        resource_state:
+          type: object
+          properties:
+            dr_active:
+              type: [integer, 'null']
+              enum: [0, 1, null]
+              description: 当該メンバーの DR 削減モード実行状態（consumer を含まないメンバーは null）
+            dr_target_reduction_kw: { type: [number, 'null'], minimum: 0 }
             dr_actual_reduction_kw: { type: [number, 'null'] }
             soc: { type: [number, 'null'], minimum: 0, maximum: 100 }
-            irradiance_w_m2: { type: [number, 'null'] }
+            irradiance_w_m2: { type: [number, 'null'], minimum: 0, maximum: 1500 }
 
     VppStatusDetailsResponse:
       allOf:
@@ -1194,8 +1318,11 @@ components:
       required: [type, start_time, end_time]
       description: |
         廃止した項目（type: immediate、duration_minutes）と、VPP API にない項目（site_kw。連系点の絶対値での指令は受け付けない）を
-        指定した場合は 400 invalid_parameter。
+        指定した場合は 400 invalid_parameter（スキーマでも site_kw と duration_minutes を拒否する）。
+        SKU ごとの項目の組み合わせ（専用の error_type がある条件）は、スキーマでは検証しない。
       properties:
+        site_kw: false
+        duration_minutes: false
         type:
           type: string
           enum: [schedule]
@@ -1206,7 +1333,7 @@ components:
           maximum: 999999.9
           description: |
             VPP 全体への電力変化量（正: 下げ指令（受電増・発電減）、負: 上げ指令（発電増・需要減））。FCR 以外で必須、FCR では指定不可。
-            需給調整市場の SKU では TSO の指令値で、原則として ΔkW 約定量が上限。
+            需給調整市場の SKU（s-frr / frr / rr / rr-fit / compound）では、約定量ではなく指令値（TSO の指令に基づき、アグリゲーターが本 API で渡す値）で、原則として ΔkW 約定量が上限。
             compound では FCR 以外の商品（s-frr / frr / rr）に対する指令値（fcr_response_kw は |delta_kw| を超えてもよい）。
             合計利用可能電力の超過は登録時にチェックせず、応動可能量を超える分は余裕のあるメンバーへ再按分し、最終残余を uncovered_kw に積算。
             0 も指定できる（エラーにしない）。市場応札 SKU（sku が null 以外）の 0 は応動量 0 の指令（その SKU のまま baseline_kw を目標に運転）、sku: null の 0 は待機指令。
@@ -1225,25 +1352,28 @@ components:
           oneOf:
             - $ref: '#/components/schemas/CompoundBreakdown'
             - type: 'null'
-          description: 'sku: compound 時の ΔkW 約定量の内訳（任意）。null は未指定と同じ扱い'
+          description: 'sku: compound 時の ΔkW 約定量の内訳（任意）。null は未指定と同じ扱い。キーは 2 つ以上で、一次と FCR 以外の 1 商品だけの複合で内訳を渡す場合は fcr_response_kw キーも含める'
         start_time:
           type: string
           format: date-time
-          description: '現在時刻+1分〜+90日、1 分単位'
+          pattern: 'Z$'
+          description: '現在時刻+1分〜+90日、1 分単位（範囲外・秒以下が 0 でない時刻は 400 invalid_parameter）。UTC（末尾 Z）'
         end_time:
           type: string
           format: date-time
-          description: 'start_time+1分〜+24時間、1 分単位'
+          pattern: 'Z$'
+          description: 'start_time+1分〜+24時間、1 分単位（範囲外・秒以下が 0 でない時刻は 400 invalid_parameter）。UTC（末尾 Z）'
         sku:
           $ref: '#/components/schemas/Sku'
         member_baselines:
           type: array
           items: { $ref: '#/components/schemas/MemberBaseline' }
           description: |
-            全 in_service メンバー分の baseline_kw を必須指定（未指定・空配列は 400 member_baselines_required。
+            全 in_service メンバー分（allocation_weight: 0 のメンバーを含む）の baseline_kw を必須指定（未指定・空配列は 400 member_baselines_required。
             待機指令（sku が null または省略、かつ delta_kw: 0.0）では省略・空配列・一部のメンバーのみの指定も可）。実行時に
             in_service 復帰しうるメンバーを含め全登録メンバー分の指定を推奨（未指定で復帰した
             メンバーは skipped_baseline_missing。待機指令を除く）。未登録 ems_id 混入時は 400 member_baselines_unknown_ems。
+            in_service メンバーの一部が欠落している場合は 400 member_baselines_incomplete（待機指令を除く）、同一 ems_id の重複は 400 member_baselines_duplicate。
 
     VppDispatchedMember:
       type: object
@@ -1265,6 +1395,7 @@ components:
           type: [number, 'null']
           minimum: -999999.9
           maximum: 999999.9
+          not: { const: 0 }
           description: '当該メンバーへ配信した ΔkW 約定量（contracted_kw の按分結果、POST 時点の値）。クライアント指定時のみ非 null。VPP が POST 時点の判定でスキップしたメンバーと、contracted_kw を付けずに配信したメンバー（按分結果が 0、または delta_kw: 0.0 の指令・delta_kw が contracted_kw と逆符号の指令で、contracted_kw の向きに応動できないメンバー）は null。物理 EMS が拒否したメンバーと failed のメンバーは按分値'
         compound_breakdown:
           oneOf:
@@ -1278,9 +1409,11 @@ components:
           description: |
             スケジュール一覧でのみ返却。DELETE で打ち切られたスケジュール（cancelled_at が非 null）での、当該メンバーの
             物理 EMS 上の個別スケジュールの取り消し結果。cancelled（取り消し済み。新しい指令で上書きされた場合と、メンバーの削除で再試行を終えた場合を含む）/
-            pending（物理 EMS へ未達で VPP が再試行中）/ failed（取り消しが届かないまま、取り消す時間帯の終了時刻を過ぎた）。
+            pending（物理 EMS へ未達で VPP が再試行中）/ failed（取り消しが届かないまま、取り消す時間帯の終了時刻を過ぎた。当該メンバーは元の指令を最後まで実行した。
+            下の (a)・(c) のメンバーでは、登録が残っていた場合に限る）。
             取り消されていないスケジュールと、物理 EMS に登録していないメンバーは null
-            （取り消しの連動の対象に入れる、再評価での最初の配信の失敗で当該時間帯の DELETE を再試行中のメンバーを除く）。
+            （取り消しの連動の対象に入れる、(a) POST 時の配信、または (c) 再評価での最初の配信が、再試行しても配信できない失敗で failed になったメンバーと、
+            (a) の、残り 1 分未満で登録しなかった failed のメンバーを除く。DELETE を再試行中かどうかにかかわらない。docs/vpp-api-v1.md §6.12.4）。
         skip_reason:
           type: [string, 'null']
           description: |
@@ -1315,6 +1448,7 @@ components:
           type: [number, 'null']
           minimum: -999999.9
           maximum: 999999.9
+          not: { const: 0 }
           description: 'VPP 全体の ΔkW 約定量（クライアント指定時のみ非 null）'
         compound_breakdown:
           oneOf:
@@ -1322,7 +1456,7 @@ components:
             - type: 'null'
         uncovered_kw:
           type: number
-          description: 能力超過等で配分できなかった電力（kW。0.0 は完全補完。POST 時点の各メンバーの状態・応動可能量で試算した予定値。実行時の値はスケジュール一覧の uncovered_kw で確認する）。FCR を含む compound では ΔkW 部分の不足量
+          description: '能力超過等で配分できなかった電力（kW。0.0 は完全補完。POST 時点の各メンバーの状態・応動可能量で試算した予定値。実行時の値はスケジュール一覧の uncovered_kw で確認する）。符号は delta_kw と同じ（上げ指令なら負値。sku: fcr では 0 以上。docs/vpp-api-v1.md §6.11.1 / §6.17）。FCR を含む compound では ΔkW 部分の不足量'
         sku: { $ref: '#/components/schemas/Sku' }
         schedule_id: { type: string }
         start_time: { type: string, format: date-time }
@@ -1339,7 +1473,7 @@ components:
 
     VppScheduleItem:
       type: object
-      required: [schedule_id, control_type, uncovered_kw, sku, start_time, end_time, created_at, members]
+      required: [schedule_id, control_type, uncovered_kw, sku, start_time, end_time, created_at, cancelled_at, members]
       properties:
         schedule_id: { type: string }
         control_type:
@@ -1351,6 +1485,7 @@ components:
           type: [number, 'null']
           minimum: -999999.9
           maximum: 999999.9
+          not: { const: 0 }
           description: 'VPP 全体の ΔkW 約定量（クライアント指定時のみ非 null）'
         compound_breakdown:
           oneOf:
@@ -1375,7 +1510,8 @@ components:
             物理 EMS が拒否したメンバー・failed のメンバーの配分値の合計。実行時の値は、リクエストの値から、実行中として扱う配分の合計
             （再配信が通らなかったメンバーの固定した配分と、分配対象のメンバーへの配分の合計）を引いた値で、リクエストの値と逆符号になる場合は 0
             （残りが逆符号にならない場合は、POST 時と同じ定義の値になる。docs/vpp-api-v1.md §6.12.3）。
-            再配信が通らなかったメンバーの配分は積算しない（直前の配分のまま実行中として扱う）。FCR を含む compound では ΔkW 部分の不足量
+            再配信が通らなかったメンバーの配分は積算しない（直前の配分のまま実行中として扱う）。FCR を含む compound では ΔkW 部分の不足量。
+            符号は delta_kw と同じ（上げ指令なら負値。sku: fcr では 0 以上。docs/vpp-api-v1.md §6.11.1 / §6.17）
         members:
           type: array
           items: { $ref: '#/components/schemas/VppDispatchedMember' }
@@ -1397,8 +1533,8 @@ components:
       required: [start_time, end_time]
       properties:
         request_id: { type: string }
-        start_time: { type: string, format: date-time }
-        end_time: { type: string, format: date-time }
+        start_time: { type: string, format: date-time, pattern: 'Z$' }
+        end_time: { type: string, format: date-time, pattern: 'Z$' }
         interval_seconds:
           type: integer
           enum: [1, 60, 1800, 3600, 86400]
@@ -1424,10 +1560,10 @@ components:
 
     VppMemberActivePowerSample:
       type: object
-      required: [ems_id]
+      required: [ems_id, baseline_kw]
       properties:
         ems_id: { type: string }
-        current_kw: { type: [number, 'null'], description: 'そのメンバーだけが計測欠損のタイムスタンプでは null' }
+        current_kw: { type: [number, 'null'], minimum: -999999.9, maximum: 999999.9, description: 'そのメンバーだけが計測欠損のタイムスタンプでは null' }
         baseline_kw: { type: number }
         delta_kw: { type: [number, 'null'] }
         dispatched_delta_kw: { type: [number, 'null'] }
@@ -1438,14 +1574,14 @@ components:
             - type: 'null'
         output_control_limit: { type: [integer, 'null'], minimum: 0, maximum: 100 }
         soc: { type: [number, 'null'], minimum: 0, maximum: 100 }
-        irradiance_w_m2: { type: [number, 'null'] }
+        irradiance_w_m2: { type: [number, 'null'], minimum: 0, maximum: 1500 }
         dr_active: { type: [integer, 'null'], enum: [0, 1, null] }
-        dr_target_reduction_kw: { type: [number, 'null'] }
+        dr_target_reduction_kw: { type: [number, 'null'], minimum: 0 }
         dr_actual_reduction_kw: { type: [number, 'null'] }
         active_sku:
           $ref: '#/components/schemas/Sku'
-          description: 'メンバー個別の応動中 SKU（非応動時・status 9 の間は null、複合応動中は "compound"）'
-        actual_frequency: { type: [number, 'null'], description: '系統周波数。計測していないメンバー・取得できなかった時刻では null' }
+          description: 'メンバー個別の応動中 SKU（非応動時・status: 9 の間は null、複合応動中は compound）'
+        actual_frequency: { type: [number, 'null'], minimum: 45.0, maximum: 65.0, description: '系統周波数（Hz）。計測していないメンバー・取得できなかった時刻では null' }
         components:
           type: array
           description: |
@@ -1458,29 +1594,35 @@ components:
             properties:
               component_id: { type: string }
               component_type: { type: string, enum: [battery, generator, consumer] }
-              current_kw: { type: [number, 'null'], description: 'そのメンバーだけが計測欠損のタイムスタンプでは null（物理 EMS API §9.7 は計測欠損の時刻をレコードごと含めないため number。VPP では、ほかのメンバーに値があればレコードを返すため null があり得る）' }
+              current_kw: { type: [number, 'null'], minimum: -999999.9, maximum: 999999.9, description: 'そのメンバーだけが計測欠損のタイムスタンプでは null（VPP では、ほかのメンバーに値があればレコードを返すため）。メンバーの値はあるが、一部の component だけが計測欠損の場合も null（物理 EMS API §9.7 と同じ）' }
               baseline_kw: { type: number }
-              delta_kw: { type: [number, 'null'] }
+              delta_kw: { type: [number, 'null'], description: 'current_kw が null の場合は null（一部の component だけが計測欠損の場合を含む。物理 EMS API §9.7 と同じ）' }
               soc: { type: [number, 'null'], minimum: 0, maximum: 100 }
-              irradiance_w_m2: { type: [number, 'null'] }
+              irradiance_w_m2: { type: [number, 'null'], minimum: 0, maximum: 1500 }
               output_control_limit: { type: [integer, 'null'], minimum: 0, maximum: 100 }
 
     VppActivePowerDataPoint:
       type: object
-      required: [timestamp, members]
+      required: [timestamp, current_kw, baseline_kw, delta_kw, members]
+      description: |
+        in_service の全メンバーが計測欠損のタイムスタンプと、in_service のメンバーがないタイムスタンプは data[] に含めない
+        （この条件に当たらないタイムスタンプでは、停止中のメンバーも計測値があれば members[] に含める）。
+        VPP 集計の current_kw / baseline_kw / delta_kw は、in_service で current_kw が null でないメンバーだけを合算する
+        （一部のメンバーだけ計測欠損のレコードでは、そのメンバーを 3 つすべての合算から除く。delta_kw = current_kw − baseline_kw が成り立ち、いずれも null にならない）。
       properties:
         timestamp: { type: string, format: date-time }
         current_kw:
           type: number
-          description: 配下 in_service メンバーの合算（全メンバーが計測欠損のタイムスタンプは data[] に含めない）
-        baseline_kw: { type: number }
-        delta_kw: { type: [number, 'null'] }
+          description: 配下 in_service メンバーの合算（in_service で current_kw が null でないメンバーだけを合算する）
+        baseline_kw: { type: number, description: '配下 in_service メンバーの合算（current_kw と同じメンバーを合算する）' }
+        delta_kw: { type: number, description: '配下 in_service メンバーの合算（current_kw と同じメンバーを合算する。delta_kw = current_kw − baseline_kw が成り立つ）' }
         dispatched_delta_kw: { type: [number, 'null'] }
         fcr_response_kw: { type: [number, 'null'] }
         compound_breakdown:
           oneOf:
-            - $ref: '#/components/schemas/CompoundBreakdown'
+            - $ref: '#/components/schemas/VppAggregateCompoundBreakdown'
             - type: 'null'
+          description: メンバーの compound_breakdown の合算（合算でリクエストの上限を超え得るため、値の範囲は付けない）
         active_sku: { $ref: '#/components/schemas/VppActiveSku' }
         members:
           type: array
@@ -1494,7 +1636,7 @@ components:
         request_id: { type: [string, 'null'] }
         start_time: { type: string, format: date-time }
         end_time: { type: string, format: date-time }
-        interval_seconds: { type: integer }
+        interval_seconds: { type: integer, enum: [1, 60, 1800, 3600, 86400] }
         data:
           type: array
           maxItems: 44640
@@ -1509,8 +1651,8 @@ components:
       required: [start_time, end_time]
       properties:
         request_id: { type: string }
-        start_time: { type: string, format: date-time }
-        end_time: { type: string, format: date-time }
+        start_time: { type: string, format: date-time, pattern: 'Z$' }
+        end_time: { type: string, format: date-time, pattern: 'Z$' }
         interval_seconds:
           type: integer
           enum: [1800, 3600, 86400]
@@ -1537,7 +1679,7 @@ components:
 
     VppMemberEnergyValues:
       type: object
-      required: [ems_id]
+      required: [ems_id, import_kwh, export_kwh]
       description: |
         data[] 各レコード内のメンバー別集計値（値は当該レコードの集計区間の集計値）。
         メンバー別イベント系（dr_dispatched_count / dr_total_dispatched_minutes）は v1.3 で廃止
@@ -1618,7 +1760,7 @@ components:
 
     VppEnergyDataRecord:
       type: object
-      required: [start_time, end_time, members]
+      required: [start_time, end_time, import_kwh, export_kwh, members]
       description: |
         各レコード = 集計区間 + kWh 系集計値 + members[]（docs/vpp-api-v1.md §8.1 の data[] と同型構造）。
         レコードの集計値は精算主要 6 項目（import_kwh / export_kwh / self_consumed_kwh /
@@ -1657,6 +1799,7 @@ components:
         レスポンスは常に data[] 配列（v1.3 で docs/vpp-api-v1.md §8.1 / 物理 EMS API §9.8 と統一）。
         interval_seconds 省略時は期間全体を 1 レコードとして data[] に格納。
         省略時の各 kWh フィールド値 = 同一期間を interval_seconds 指定で取得した Σ data[]（集計整合性保証）。
+        ただし、kWh の値はレコードごとに小数第 1 位に丸めるため、省略時の値と Σ data[] は丸めの分だけずれることがある（全 kWh フィールド共通）。
         計測欠損・out_of_service 時間帯は 0 として集計され、data[] は欠損スキップなく全区間分を返却
         （docs/vpp-api-v1.md §8.1 の欠損スキップ方式とは異なる）。
         DR 履行量（dr_delivered_kwh）だけは、物理 EMS API と同じく、計測欠損と status: 9 の時間帯を集計から除く。
@@ -1672,15 +1815,16 @@ components:
         end_time: { type: string, format: date-time }
         interval_seconds:
           type: integer
+          enum: [1800, 3600, 86400]
           description: リクエストで指定した場合のみ返却（指定値のエコーバック。省略時は非返却）
         dr_dispatched_count:
           type: integer
           minimum: 0
-          description: 'VPP 全体で DR を実行していた、ひと続きの時間の数（メンバー別の和ではない）。物理 EMS API と同じく、切れ目なく続く DR の指令は 1 回と数える。VPP では、DR の対象メンバーが 1 台以上、DR を実行している時間が続いている間を 1 回と数える（VPP の指令を後勝ちの上書き POST で切れ目なく差し替えた場合、分割で schedule_id が分かれた場合、実行時の再評価の再配信で物理 EMS 上のスケジュールが分かれた場合も 1 回。前の指令の end_time と次の指令の start_time が同じ時刻なら連続。切れ目（どの対象メンバーも DR を実行していない時間）があれば別の回。メンバーごとの DR を実行している時間は物理 EMS API §9.6.5 の DR 発動時間帯で判定する（サイトの status 9 の時間、consumer 単機サイトの FCR だけの指令の時間、multi_component メンバーの negawatt-spot 以外の SKU の指令で consumer component の dr_active が 0 の時間は、実行していない時間）。打ち切った指令も 1 回）。開始前に取り消した指令、応動量 0 の指令（delta_kw 0.0）、status 9 で実行されなかった指令、FCR の指令は数えない。期間サマリ、top-level のみ。該当するメンバーがない場合も 0 を返す'
+          description: 'VPP 全体で DR を実行していた、ひと続きの時間の数（メンバー別の和ではない）。物理 EMS API と同じく、切れ目なく続く DR の指令は 1 回と数える。VPP では、DR の対象メンバーが 1 台以上、DR を実行している時間が続いている間を 1 回と数える（VPP の指令を後勝ちの上書き POST で切れ目なく差し替えた場合、分割で schedule_id が分かれた場合、実行時の再評価の再配信で物理 EMS 上のスケジュールが分かれた場合も 1 回。前の指令の end_time と次の指令の start_time が同じ時刻なら連続。切れ目（どの対象メンバーも DR を実行していない時間）があれば別の回。メンバーごとの DR を実行している時間は物理 EMS API §9.6.5 の DR 発動時間帯で判定する（サイトの status: 9 の時間、consumer 単機サイトの FCR だけの指令の時間、multi_component メンバーの negawatt-spot 以外の SKU の指令で consumer component の dr_active が 0 の時間、multi_component メンバーの negawatt-spot の指令で、全 component が skipped_incompatible の時間は、実行していない時間）。打ち切った指令も 1 回）。開始前に取り消した指令、応動量 0 の指令（delta_kw: 0.0）、status: 9 で実行されなかった指令、FCR だけの指令（sku が fcr の指令と、FCR を含む compound の delta_kw 0.0 の指令）は数えない。期間サマリ、top-level のみ。該当するメンバーがない場合も 0 を返す'
         dr_total_dispatched_minutes:
           type: integer
           minimum: 0
-          description: '全メンバーの DR 発動合計時間の合計（メンバーの値の和）。メンバーの値は、DR 指示を実行した時間を秒で合計し、60 で割って切り捨てた値（サイトの status 9 の時間を除く）。期間サマリ、top-level のみ。該当するメンバーがない場合も 0 を返す'
+          description: '全メンバーの DR 発動合計時間の合計（メンバーの値の和）。メンバーの値は、DR 指示を実行した時間を秒で合計し、60 で割って切り捨てた値（サイトの status: 9 の時間を除く）。期間サマリ、top-level のみ。該当するメンバーがない場合も 0 を返す'
         data:
           type: array
           maxItems: 1488
@@ -1813,7 +1957,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     NotFound:
-      description: 404 データなし／非対応／未登録
+      description: 404 VPP・メンバー・スケジュールが存在しない／保管期間外
       headers:
         X-Request-Id: { $ref: '#/components/headers/XRequestId' }
         X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }
@@ -1846,7 +1990,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     TooManyRequests:
-      description: 429 レートリミット超過（参照系 1000 回/h・制御系 200 回/h の独立バケット、VPP ID 単位）
+      description: 429 レートリミット超過（参照系 1000 回/h・制御系 200 回/h の独立バケット、VPP ID 単位。/auth/refresh は Refresh Token 単位で 1000 回/時（2 つのバケットとは独立））
       headers:
         X-Request-Id: { $ref: '#/components/headers/XRequestId' }
         X-RateLimit-Limit: { $ref: '#/components/headers/XRateLimitLimit' }

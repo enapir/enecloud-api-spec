@@ -4,8 +4,13 @@
 **本編**: [ENECloud EMS OpenAPI 説明書 v2](ems-openapi-v2.md)
 
 > 本書は [EMS OpenAPI 説明書 v2](ems-openapi-v2.md) のリクエスト／レスポンスのサンプル集です。
+>
 > フィールドの定義・制約・バリデーションは説明書の該当節を参照してください。本書の「説明書 §x」は、説明書の節を指します。
+>
 > サンプルの時刻はすべて UTC です（JST = UTC+9）。日射量などの値は説明用で、原則として時刻の昼夜とは対応していません（時間帯を明記した例（B.2.9 / B.7.4 の揚水のポンプ運転、B.6.2 の当日調整）を除く）。
+>
+> レスポンスの例では、その例に関係しない `null` のフィールドは省略しています（[説明書 §5.1](ems-openapi-v2.md#51-データ形式)。B.4・B.5 のほか、B.2・B.7・B.9 など、すべての節の例に当てはまります）。
+>
 > 本サンプル集の `ems_id` は例示用です。[VPP API サンプル集](vpp-api-v1-samples.md) にも同じ ID が出てきますが、本サンプル集のサイトとは別のサイトを表します。
 
 ---
@@ -39,8 +44,9 @@ Authorization: Bearer {refresh_token}
 
 ### B.2 `/status` `/status/details`
 
-> リクエストは `GET /v2/ems/{id}/status`（概要）/ `GET /v2/ems/{id}/status/details`（詳細）。レスポンスのフィールド粒度・種別固有項目は §9.2 参照。
-> 代表 3 件（B.2.1 battery / B.2.3 consumer / B.2.4 PV+battery+負荷）は概要・詳細の両サンプルを掲載、その他は **詳細レスポンス例** として掲載する（概要は §9.2.1 の項目表に従い該当フィールドを抽出すれば再現可能）。
+> リクエストは `GET /v2/ems/{id}/status`（概要）/ `GET /v2/ems/{id}/status/details`（詳細）。レスポンスのフィールド粒度・種別固有項目は [説明書 §9.2](ems-openapi-v2.md#92-リアルタイム状態取得-status-statusdetails) 参照。
+>
+> 代表 3 件（B.2.1 battery / B.2.3 consumer / B.2.4 PV+battery+負荷）は概要・詳細の両サンプルを掲載、その他は **詳細レスポンス例** として掲載する（概要は [説明書 §9.2.1](ems-openapi-v2.md#921-status-概要) の項目表に従い該当フィールドを抽出すれば再現可能）。
 
 #### B.2.1 蓄電所（battery）
 
@@ -316,7 +322,7 @@ Authorization: Bearer {access_token}
 
 > `site_capability` / `site_constraints`（`voltage_class` / `measurement_point` / `site_import_max_kw` / `site_export_max_kw`）および各 component の静的属性（`fcr_capable` / `dr_capable` 等）はすべて `/specifications` で取得。各 component も同じ階層構造（`active_power` / `capacity` / `resource_state`）でフィールドサブセットを返す。`reactive_power` / `tso_dispatch_detail` ブロックは現行版では未返却。
 
-> **可用量の値**: `bat-1` の `import_power_available` / `export_power_available` は定格（B.3.6 の `import_pwr_max` / `export_pwr_max` = 1999.0）で、現在の充放電（200 kW 放電中）の分は差し引かない（B.2.1 と同じ）。可用電力量は、定格容量 5,000 kWh・SOC 運用範囲 10〜90%（B.3.6）・SOC 60% から、`import_energy_available` = 5,000 × (90 − 60)% = 1,500 kWh、`export_energy_available` = 5,000 × (60 − 10)% = 2,500 kWh。サイトの `import_power_available` / `export_power_available` は連系点の値で、component の可用電力の合計と、連系点の上限（`site_import_max_kw` / `site_export_max_kw`）の小さいほうとしている（[説明書 §9.2.1](ems-openapi-v2.md#921-status-概要)）。この例では、受電側は `bat-1`（1999.0）と `load-1`（2000.0）の合計 3999.0 が `site_import_max_kw`（2000.0）を超えるため 2000.0、送電側は `bat-1`（1999.0）と `pv-1`（1000.0）の合計 2999.0 が `site_export_max_kw`（2000.0）を超えるため 2000.0。
+> **可用量の値**: `bat-1` の `import_power_available` / `export_power_available` は定格（B.3.6 の `import_pwr_max` / `export_pwr_max` = 1999.0）で、現在の充放電（200 kW 放電中）の分は差し引かない（B.2.1 と同じ）。可用電力量は、定格容量 5,000 kWh・SOC 運用範囲 10〜90%（B.3.6）・SOC 60% から、`import_energy_available` = 5,000 × (90 − 60)% = 1,500 kWh、`export_energy_available` = 5,000 × (60 − 10)% = 2,500 kWh。サイトの `import_power_available` / `export_power_available` は連系点の値で、component の可用電力の合計と、連系点の上限（`site_import_max_kw` / `site_export_max_kw`）の小さいほうとしている（[説明書 §9.2.1](ems-openapi-v2.md#921-status-概要)）。この例では、受電側は `bat-1`（1999.0）と `load-1`（2000.0）の合計 3999.0 が `site_import_max_kw`（2000.0）を超えるため 2000.0、送電側は `bat-1`（1999.0）と `pv-1`（1000.0）の合計 2999.0 が `site_export_max_kw`（2000.0）を超えるため 2000.0。`pv-1` の `export_power_available: 1000.0` は、天候・出力制御を反映した値で、定格（B.3.6 の `rated_output_kw` = 1300.0）より小さい。
 
 
 #### B.2.5 工場+battery（需給調整双方向応動、逆潮流不可）
@@ -377,9 +383,10 @@ Authorization: Bearer {access_token}
 > - `site_export_max_kw: 0.0`（逆潮流不可）は `/specifications` で取得（静的属性）
 > - `active_power.fcr_active: 1` = battery が FCR 周波数応動を実行中
 > - 工場負荷は通常運転を維持（FCR は battery が担当）。FCR の応動では `dr_active` を変えないため、`dr_active` は 0
+> - FCR の応動レンジ（`baseline_kw ± fcr_response_kw` = 700.0〜2300.0）の上側が連系点の上限（`site_import_max_kw: 2000.0`）を超える分は、実行時にクリップされる（[説明書 §10.4](ems-openapi-v2.md#104-一次調整力fcr)）
 > - battery（`bat-1`）は定格容量 5,000 kWh・SOC 運用範囲 10〜90% の想定（このサイトの `/specifications` の例は掲載していない）。SOC 55% から、`import_energy_available` = 5,000 × (90 − 55)% = 1,750 kWh、`export_energy_available` = 5,000 × (55 − 10)% = 2,250 kWh
 > - サイトの `import_power_available` / `export_power_available` は連系点の値で、component の可用電力の合計と、連系点の上限の小さいほう（[説明書 §9.2.1](ems-openapi-v2.md#921-status-概要)）。`site_import_max_kw: 2000.0`・`site_export_max_kw: 0.0` の想定で、受電側は `load-1`（2000.0。契約電力ベース）と `bat-1`（800.0）の合計 2800.0 が `site_import_max_kw` を超えるため 2000.0、送電側は `bat-1`（800.0）が `site_export_max_kw`（0.0）を超えるため 0.0
-> - サイトの `output_control_limit` は、battery を含むサイトなので返す（generator を含まないため `output_control_reason` は返さない）。`load-1` は consumer なので `capacity` は `import_power_available` だけを返す
+> - サイトの `output_control_limit` は、battery を含むサイトなので返す（generator を含まないため `output_control_reason` は `null`（この例では省略））。`load-1` は consumer なので `capacity` は `import_power_available` だけを返す
 > - `site_capability` / `site_constraints`（`dr_capable` / `fcr_capable` / `site_*_max_kw` 等）および各 component の静的属性は `/specifications` で取得
 
 #### B.2.6 PV+battery（発電事業者連系、FIP・送電中）
@@ -509,7 +516,7 @@ LNG 火力（`generator_kind: "thermal"`）が FCR で双方向応動中の例�
 }
 ```
 
-> **解釈**: 計画発電量 100,000 kW（`active_power.baseline_kw: -100000.0`）に対し、現時点で 100,200 kW 送電中（周波数偏差に追従して微増）。応動レンジは ±30,000 kW（70,000 〜 130,000 kW 送電）。`generator_kind` / `fcr_capable` 等の component 静的属性および `site_capability` は `/specifications` で取得。本サンプルは `reactive_power` / `tso_dispatch_detail` ブロック未返却の現行版形式。`tso_dispatch_detail` を含む将来拡張イメージは [§9.2.2 サンプル（火力発電所）](ems-openapi-v2.md#922-statusdetails-詳細) 参照。
+> **解釈**: 計画発電量 100,000 kW（`active_power.baseline_kw: -100000.0`）に対し、現時点で 100,200 kW 送電中（周波数偏差に追従して微増）。応動レンジは ±30,000 kW（70,000 〜 130,000 kW 送電）。`generator_kind` / `fcr_capable` 等の component 静的属性および `site_capability` は `/specifications` で取得。本サンプルは `reactive_power` / `tso_dispatch_detail` ブロック未返却の現行版形式。`tso_dispatch_detail` を含む将来拡張イメージは [説明書 §9.2.2 サンプル（火力発電所）](ems-openapi-v2.md#922-statusdetails-詳細) 参照。
 
 #### B.2.9 揚水発電所（generator、pumped_storage、ポンプ運転中）
 
@@ -657,7 +664,7 @@ PCS 停止または通信断で計測無効状態。
 }
 ```
 
-> **out_of_service の挙動**: `status: 9`、`active_power.current_kw: null`、`active_power.delta_kw: null`（`current_kw - baseline_kw` が計算不能）、`capacity` / power 系が `0` に固定。`dispatched_delta_kw` も `null`（この時刻には実行期間中のスケジュールがないため。実行期間中であっても status=9 の間はスケジュールを実行せず `null`。スケジュール登録自体は警告付きで受理される、B.4.6）。**`has_warning: 1`**（status=9 自体が警告条件に該当）。`measure_timestamp` は最後の有効計測時刻。`resource_state.soc` は最後の計測値が残っている可能性あり（参考値）。
+> **out_of_service の挙動**: `status: 9`、`active_power.current_kw: null`、`active_power.delta_kw: null`（`current_kw - baseline_kw` が計算不能）、`capacity` の 4 項目が 0（`status: 9` の component を合計に含めないため。[説明書 §9.2.1](ems-openapi-v2.md#921-status-概要)）。`dispatched_delta_kw` も `null`（この時刻には実行期間中のスケジュールがないため。実行期間中であっても `status: 9` の間はスケジュールを実行せず `null`。スケジュール登録自体は警告付きで受理される、B.4.6）。この例では、停止に伴う警告があるため `has_warning: 1`。`measure_timestamp` は最後の有効計測時刻。`resource_state.soc` は最後の計測値が残っている可能性あり（参考値）。
 
 ### B.3 `/specifications`
 
@@ -1050,7 +1057,7 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
   "ems_id": "d4e5f6789012345678901234abcdef01",
   "message": "Site-level schedule registered",
   "control_type": "schedule",
-  "schedule_id": "sch_031",
+  "schedule_id": "sch_033",
   "delta_kw": -300.0,
   "baseline_kw": 0.0,
   "sku": "rr",
@@ -1192,7 +1199,7 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
 
 #### B.4.8 複数 component サイトの FCR 指令（サイトレベル）
 
-`components.length ≥ 2` のサイト（仕様は B.3.6）への FCR 指令。FCR 応動可能量はサイト全体の `fcr_response_kw` で指定し、各 component への配分は `dispatched_components[].fcr_response_kw` で返却される。時間帯は商品ブロック（3 時間）の 15:00〜18:00（[B.4.4](#b44-複数-component-サイトの-delta_kw-指令サイトレベル) の `sch_031`（14:30〜15:00）の直後で、重ならない）。
+`components.length ≥ 2` のサイト（仕様は B.3.6）への FCR 指令。FCR 応動可能量はサイト全体の `fcr_response_kw` で指定し、各 component への配分は `dispatched_components[].fcr_response_kw` で返却される。時間帯は商品ブロック（3 時間）の 15:00〜18:00（[B.4.4](#b44-複数-component-サイトの-delta_kw-指令サイトレベル) の指令の時間帯 14:30〜15:00 とは重ならない。B.4.4 の指令は、この POST（10:30）より後の 14:10 に登録される）。
 
 リクエスト:
 
@@ -1214,7 +1221,7 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
   "ems_id": "d4e5f6789012345678901234abcdef01",
   "message": "Site-level schedule registered",
   "control_type": "schedule",
-  "schedule_id": "sch_032",
+  "schedule_id": "sch_031",
   "fcr_response_kw": 1000.0,
   "baseline_kw": 0.0,
   "sku": "fcr",
@@ -1254,7 +1261,7 @@ LNG 火力発電所、需給調整市場 FCR/S-FRR/FRR/RR 全対応。
   "ems_id": "d4e5f6789012345678901234abcdef01",
   "message": "Site-level schedule registered",
   "control_type": "schedule",
-  "schedule_id": "sch_033",
+  "schedule_id": "sch_032",
   "delta_kw": -300.0,
   "baseline_kw": 600.0,
   "sku": "negawatt-spot",
@@ -1511,14 +1518,14 @@ Authorization: Bearer {access_token}
 
 #### B.5.4 GET 複数 component サイト
 
-`components.length ≥ 2` のサイトでは `scope` は `site` 固定（`component_id` 指定の指令は v2.3 で廃止）。`sch_030` は [B.4.5](#b45-サイトレベルスケジュールsite_kw-指令)、`sch_031` は [B.4.4](#b44-複数-component-サイトの-delta_kw-指令サイトレベル)、`sch_032` は [B.4.8](#b48-複数-component-サイトの-fcr-指令サイトレベル)、`sch_033` は [B.4.9](#b49-複数-component-サイトの-negawatt-spot-指令battery-による負荷補填) で登録したもの。
+`components.length ≥ 2` のサイトでは `scope` は `site` 固定（`component_id` 指定の指令は v2.3 で廃止）。`sch_030` は [B.4.5](#b45-サイトレベルスケジュールsite_kw-指令)、`sch_031` は [B.4.8](#b48-複数-component-サイトの-fcr-指令サイトレベル)、`sch_032` は [B.4.9](#b49-複数-component-サイトの-negawatt-spot-指令battery-による負荷補填)（以上は 10:30 に登録）、`sch_033` は [B.4.4](#b44-複数-component-サイトの-delta_kw-指令サイトレベル)（14:10 に登録）で登録したもの。
 
 ```json
 {
   "ems_id": "d4e5f6789012345678901234abcdef01",
   "schedules": [
     {
-      "schedule_id": "sch_031",
+      "schedule_id": "sch_033",
       "scope": "site",
       "start_time": "2025-06-13T14:30:00Z",
       "end_time": "2025-06-13T15:00:00Z",
@@ -1528,7 +1535,7 @@ Authorization: Bearer {access_token}
       "created_at": "2025-06-13T14:10:00Z"
     },
     {
-      "schedule_id": "sch_032",
+      "schedule_id": "sch_031",
       "scope": "site",
       "start_time": "2025-06-13T15:00:00Z",
       "end_time": "2025-06-13T18:00:00Z",
@@ -1548,7 +1555,7 @@ Authorization: Bearer {access_token}
       "created_at": "2025-06-13T10:30:00Z"
     },
     {
-      "schedule_id": "sch_033",
+      "schedule_id": "sch_032",
       "scope": "site",
       "start_time": "2025-06-16T05:00:00Z",
       "end_time": "2025-06-16T05:30:00Z",
@@ -1733,9 +1740,9 @@ Authorization: Bearer {access_token}
 {
   "ems_id": "c3d4e5f6789012345678901234abcdef",
   "registered": [
-    { "start_time": "2026-05-15T00:00:00Z", "end_time": "2026-05-15T00:30:00Z", "baseline_kw": 1480.0, "action": "created" },
-    { "start_time": "2026-05-15T00:30:00Z", "end_time": "2026-05-15T01:00:00Z", "baseline_kw": 1460.0, "action": "created" },
-    { "start_time": "2026-05-15T01:00:00Z", "end_time": "2026-05-15T01:30:00Z", "baseline_kw": 1440.0, "action": "created" }
+    { "start_time": "2026-05-15T00:00:00Z", "end_time": "2026-05-15T00:30:00Z", "baseline_kw": 1480.0, "method_note": "High 4 of 5", "action": "created" },
+    { "start_time": "2026-05-15T00:30:00Z", "end_time": "2026-05-15T01:00:00Z", "baseline_kw": 1460.0, "method_note": "High 4 of 5", "action": "created" },
+    { "start_time": "2026-05-15T01:00:00Z", "end_time": "2026-05-15T01:30:00Z", "baseline_kw": 1440.0, "method_note": "High 4 of 5", "action": "created" }
   ],
   "timestamp": "2026-05-14T12:00:00Z"
 }
@@ -1763,8 +1770,8 @@ DR 実施時間 2026-05-15 00:00〜01:00 UTC（JST 09:00〜10:00）について�
 {
   "ems_id": "c3d4e5f6789012345678901234abcdef",
   "registered": [
-    { "start_time": "2026-05-15T00:00:00Z", "end_time": "2026-05-15T00:30:00Z", "baseline_kw": 1510.0, "action": "overwritten" },
-    { "start_time": "2026-05-15T00:30:00Z", "end_time": "2026-05-15T01:00:00Z", "baseline_kw": 1495.0, "action": "overwritten" }
+    { "start_time": "2026-05-15T00:00:00Z", "end_time": "2026-05-15T00:30:00Z", "baseline_kw": 1510.0, "method_note": "High 4 of 5 (adj)", "action": "overwritten" },
+    { "start_time": "2026-05-15T00:30:00Z", "end_time": "2026-05-15T01:00:00Z", "baseline_kw": 1495.0, "method_note": "High 4 of 5 (adj)", "action": "overwritten" }
   ],
   "timestamp": "2026-05-14T22:30:00Z"
 }
@@ -1846,9 +1853,9 @@ Authorization: Bearer {access_token}
 
 ### B.7 `/measurements/active_power`
 
-> リクエスト形式は全リソース種別で共通です（後述）。レスポンスは `components[]` 構成に応じて返却フィールドが変動します。
+> リクエスト形式は全リソース種別で共通です。レスポンスは `components[]` 構成に応じて返却フィールドが変動します。
 
-> **サンプル中の `data[]` 要素数について**: 以下の各サンプルは紙面の都合で 1〜数要素のみ示しています。実運用では `(end_time - start_time) / interval_seconds` 個の要素が返却されます（例: 24 時間 × 60 秒間隔 = 1,440 要素、上限 44,640 要素）。タイムスタンプは `interval_seconds` 間隔で連続するのが原則ですが、計測欠損の時刻のレコードは含まれません（[§9.7 瞬時電力履歴 `/measurements/active_power`](ems-openapi-v2.md#97-瞬時電力履歴-measurementsactive_power) 参照）。
+> **サンプル中の `data[]` 要素数について**: 以下の各サンプルは紙面の都合で 1〜数要素のみ示しています。実運用では `(end_time - start_time) / interval_seconds` 個の要素が返却されます（例: 24 時間 × 60 秒間隔 = 1,440 要素、上限 44,640 要素）。タイムスタンプは `interval_seconds` 間隔で連続するのが原則ですが、計測欠損の時刻のレコードは含まれません（[説明書 §9.7 瞬時電力履歴 `/measurements/active_power`](ems-openapi-v2.md#97-瞬時電力履歴-measurementsactive_power) 参照）。
 
 #### B.7.1 蓄電所（battery）
 
@@ -2004,9 +2011,9 @@ LNG 火力発電所が `sku: "fcr"` で約定中、周波数偏差に応じて�
       "timestamp": "2025-06-13T10:30:00Z"
     },
     {
-      "current_kw": -99500.0,
+      "current_kw": -99600.0,
       "baseline_kw": -100000.0,
-      "delta_kw": 500.0,
+      "delta_kw": 400.0,
       "fcr_response_kw": 30000.0,
       "active_sku": "fcr",
       "output_control_limit": 100,
@@ -2028,7 +2035,7 @@ LNG 火力発電所が `sku: "fcr"` で約定中、周波数偏差に応じて�
 }
 ```
 
-> **解釈**: 計画発電量 100,000 kW（`baseline_kw: -100000.0`）に対し、周波数偏差に追従して ±500 kW 以内で増減（応動レンジ ±30,000 kW のごく一部を使用）。FCR は単方向Δでなく `fcr_response_kw` で約定容量を表現。
+> **解釈**: 計画発電量 100,000 kW（`baseline_kw: -100000.0`）に対し、周波数偏差に比例して ±400 kW 以内で増減（この例では偏差 0.01 Hz あたり 100 kW。49.98 Hz → −200 kW、50.04 Hz → +400 kW、49.97 Hz → −300 kW。応動レンジ ±30,000 kW のごく一部を使用）。FCR は単方向Δでなく `fcr_response_kw` で一次の ΔkW 約定量を表現。
 
 #### B.7.4 揚水発電所（generator、pumped_storage、ポンプ運転）
 
@@ -2209,7 +2216,7 @@ LNG 火力発電所が `sku: "fcr"` で約定中、周波数偏差に応じて�
 {
   "request_id": "report_req_001",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-13T23:59:59Z"
+  "end_time": "2025-06-14T00:00:00Z"
 }
 ```
 
@@ -2220,11 +2227,11 @@ LNG 火力発電所が `sku: "fcr"` で約定中、周波数偏差に応じて�
   "ems_id": "a1b2c3d4e5f6789012345678901234ab",
   "request_id": "report_req_001",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-13T23:59:59Z",
+  "end_time": "2025-06-14T00:00:00Z",
   "data": [
     {
       "start_time": "2025-06-01T00:00:00Z",
-      "end_time": "2025-06-13T23:59:59Z",
+      "end_time": "2025-06-14T00:00:00Z",
       "import_kwh": 47850.0,
       "export_kwh": 42045.0
     }
@@ -2241,7 +2248,7 @@ LNG 火力発電所が `sku: "fcr"` で約定中、周波数偏差に応じて�
 {
   "request_id": "report_req_002",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-13T23:59:59Z"
+  "end_time": "2025-06-14T00:00:00Z"
 }
 ```
 
@@ -2252,11 +2259,11 @@ LNG 火力発電所が `sku: "fcr"` で約定中、周波数偏差に応じて�
   "ems_id": "b2c3d4e5f6789012345678901234abcd",
   "request_id": "report_req_002",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-13T23:59:59Z",
+  "end_time": "2025-06-14T00:00:00Z",
   "data": [
     {
       "start_time": "2025-06-01T00:00:00Z",
-      "end_time": "2025-06-13T23:59:59Z",
+      "end_time": "2025-06-14T00:00:00Z",
       "import_kwh": 0.0,
       "export_kwh": 38420.0,
       "baseline_kwh": 38970.0,
@@ -2281,7 +2288,7 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO
 {
   "request_id": "report_req_002a",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-30T23:59:59Z"
+  "end_time": "2025-07-01T00:00:00Z"
 }
 ```
 
@@ -2292,11 +2299,11 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO
   "ems_id": "a2b3c4d5e6f7890123456789abcdef01",
   "request_id": "report_req_002a",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-30T23:59:59Z",
+  "end_time": "2025-07-01T00:00:00Z",
   "data": [
     {
       "start_time": "2025-06-01T00:00:00Z",
-      "end_time": "2025-06-30T23:59:59Z",
+      "end_time": "2025-07-01T00:00:00Z",
       "import_kwh": 850.0,
       "export_kwh": 78540000.0,
       "baseline_kwh": 78600000.0,
@@ -2322,7 +2329,7 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO
 {
   "request_id": "report_req_002b",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-30T23:59:59Z"
+  "end_time": "2025-07-01T00:00:00Z"
 }
 ```
 
@@ -2333,11 +2340,11 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO
   "ems_id": "b3c4d5e6f7890123456789abcdef0123",
   "request_id": "report_req_002b",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-30T23:59:59Z",
+  "end_time": "2025-07-01T00:00:00Z",
   "data": [
     {
       "start_time": "2025-06-01T00:00:00Z",
-      "end_time": "2025-06-30T23:59:59Z",
+      "end_time": "2025-07-01T00:00:00Z",
       "import_kwh": 75000000.0,
       "export_kwh": 56250000.0,
       "baseline_kwh": 56000000.0,
@@ -2361,7 +2368,7 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO
 {
   "request_id": "report_req_003",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-13T23:59:59Z"
+  "end_time": "2025-06-14T00:00:00Z"
 }
 ```
 
@@ -2372,13 +2379,13 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO
   "ems_id": "c3d4e5f6789012345678901234abcdef",
   "request_id": "report_req_003",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-13T23:59:59Z",
+  "end_time": "2025-06-14T00:00:00Z",
   "dr_dispatched_count": 12,
   "dr_total_dispatched_minutes": 480,
   "data": [
     {
       "start_time": "2025-06-01T00:00:00Z",
-      "end_time": "2025-06-13T23:59:59Z",
+      "end_time": "2025-06-14T00:00:00Z",
       "import_kwh": 296400.0,
       "export_kwh": 0.0,
       "grid_to_load_kwh": 296400.0,
@@ -2401,7 +2408,7 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO
 {
   "request_id": "report_req_005",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-13T23:59:59Z"
+  "end_time": "2025-06-14T00:00:00Z"
 }
 ```
 
@@ -2412,13 +2419,13 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO
   "ems_id": "d4e5f6789012345678901234abcdef01",
   "request_id": "report_req_005",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-13T23:59:59Z",
+  "end_time": "2025-06-14T00:00:00Z",
   "dr_dispatched_count": 0,
   "dr_total_dispatched_minutes": 0,
   "data": [
     {
       "start_time": "2025-06-01T00:00:00Z",
-      "end_time": "2025-06-13T23:59:59Z",
+      "end_time": "2025-06-14T00:00:00Z",
       "import_kwh": 76500.0,
       "export_kwh": 48000.0,
       "baseline_kwh": 24750.0,
@@ -2474,7 +2481,7 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO
 {
   "request_id": "report_req_006",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-13T23:59:59Z"
+  "end_time": "2025-06-14T00:00:00Z"
 }
 ```
 
@@ -2485,15 +2492,16 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO
   "ems_id": "e5f6789012345678901234abcdef0123",
   "request_id": "report_req_006",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-13T23:59:59Z",
+  "end_time": "2025-06-14T00:00:00Z",
   "data": [
     {
       "start_time": "2025-06-01T00:00:00Z",
-      "end_time": "2025-06-13T23:59:59Z",
+      "end_time": "2025-06-14T00:00:00Z",
       "import_kwh": 500.0,
       "export_kwh": 69500.0,
       "baseline_kwh": -70200.0,
       "self_consumed_kwh": 0.0,
+      "grid_to_load_kwh": 0.0,
       "imbalance_kwh": -1200.0,
       "components": [
         {
@@ -2535,7 +2543,7 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO
 {
   "request_id": "report_req_008",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-13T23:59:59Z"
+  "end_time": "2025-06-14T00:00:00Z"
 }
 ```
 
@@ -2546,13 +2554,13 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO
   "ems_id": "f1a2c3d4e5f6789012345678901234ab",
   "request_id": "report_req_008",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-13T23:59:59Z",
+  "end_time": "2025-06-14T00:00:00Z",
   "dr_dispatched_count": 5,
   "dr_total_dispatched_minutes": 150,
   "data": [
     {
       "start_time": "2025-06-01T00:00:00Z",
-      "end_time": "2025-06-13T23:59:59Z",
+      "end_time": "2025-06-14T00:00:00Z",
       "import_kwh": 466200.0,
       "export_kwh": 0.0,
       "baseline_kwh": 468000.0,
@@ -2596,7 +2604,7 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO
 {
   "request_id": "report_req_007",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-13T23:59:59Z"
+  "end_time": "2025-06-14T00:00:00Z"
 }
 ```
 
@@ -2607,11 +2615,11 @@ LNG 火力 130MW 機。期間中に FCR 自立応動 + 三次調整力①の TSO
   "ems_id": "f6789012345678901234abcdef012345",
   "request_id": "report_req_007",
   "start_time": "2025-06-01T00:00:00Z",
-  "end_time": "2025-06-13T23:59:59Z",
+  "end_time": "2025-06-14T00:00:00Z",
   "data": [
     {
       "start_time": "2025-06-01T00:00:00Z",
-      "end_time": "2025-06-13T23:59:59Z",
+      "end_time": "2025-06-14T00:00:00Z",
       "import_kwh": 0.0,
       "export_kwh": 70000.0,
       "baseline_kwh": 0.0,
@@ -2986,7 +2994,7 @@ Authorization: Bearer {access_token}
     "error_type": "reverse_power_flow_forbidden",
     "parameter": "site_kw",
     "received_value": -300.0,
-    "valid_range": "0 to site_import_max_kw"
+    "valid_range": ">= 0 (reverse power flow not allowed)"
   },
   "timestamp": "2026-05-01T10:30:00Z"
 }
@@ -3029,6 +3037,8 @@ Authorization: Bearer {access_token}
 ```
 
 #### B.10.8 410 履歴期間超過
+
+`POST /measurements/active_power` で、取得期間（45 日）が上限（31 日）を超えた例（`/measurements/energy` も同じ `period_too_long` を返す）。
 
 ```json
 {

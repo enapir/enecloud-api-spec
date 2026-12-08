@@ -10,6 +10,7 @@
 > ### 本書の位置づけ
 >
 > 本書は **EMS OpenAPI v2**（パスプレフィックス `/v2/ems/{id}/`）の仕様であり、**新規開発の推奨版**です。
+>
 > 1 サイト = 1 連系点単位の制御・計測 API です。複数 EMS を束ねる場合は [VPP API v1](vpp-api-v1.md) を併用してください（**v2.4 ↔ VPP v1.6** の組み合わせで運用）。
 >
 > 旧版の [EMS OpenAPI v1](ems-openapi-v1.md) は既存互換のために維持されています。
@@ -57,6 +58,14 @@
 
 ENECloud EMS OpenAPI v2 は、複数種別のエネルギーリソース（蓄電池・発電所・需要家、およびそれらを組み合わせたサイト）を統一インターフェースで操作するための REST API 仕様です。
 
+本 API はアグリゲーター向けの API で、主な用途は次の 3 つです。
+
+1. アグリゲーターからの指令の受け渡し（需給調整市場の指令値、JEPX の約定に基づく充放電・発電の計画、[DR 指示](#dr-指示の追加バリデーション)）
+2. 需給調整市場の約定量の受け渡し
+3. アセスメント・精算に必要な実績の提供（瞬時電力、電力量、DR 履行量）
+
+TSO からアグリゲーターや設備への指令の伝達方法は、本 API の範囲外とします。
+
 > **v1.x からの主要変更点**: 後段 [§12 変更履歴](#12-変更履歴) を参照。
 
 ### スコープ
@@ -97,7 +106,7 @@ graph LR
     EMS --> DEV
 ```
 
-> リソース（EMS制御装置）側は **EMS API の形式しか意識しない**（VPP の存在は透過的）。VPP API は本 EMS API と**同じ JSON 構造・同じフィールド名**を採用する。主な差分は、members 関連フィールド（`vpp_id` / `members[]` / `member_baselines[]` / `uncovered_kw` など）があることと、`site_kw` が VPP API にはないこと（[vpp-api-v1.md §1.4](vpp-api-v1.md#14-用語フィールド対応表vpp-api--物理-ems-api)）。VPP top-level の電力値（`current_kw` / `baseline_kw` 等）は配下メンバーの稼働中合算、メンバー要素は EMS top-level と同形式（[vpp-api-v1.md §用語対応表](vpp-api-v1.md#14-用語フィールド対応表vpp-api--物理-ems-api) 参照）。
+> リソース（EMS制御装置）側は **EMS API の形式しか意識しない**（VPP の存在は透過的）。VPP API は本 EMS API と**同じ JSON 構造・同じフィールド名**を採用する。主な差分は、members 関連フィールド（`vpp_id` / `members[]` / `member_baselines[]` / `uncovered_kw` など）があることと、`site_kw` が VPP API にはないこと（[vpp-api-v1.md §1.4](vpp-api-v1.md#14-用語フィールド対応表vpp-api--物理-ems-api)）。VPP top-level の電力値（`current_kw` / `baseline_kw` 等）は配下メンバーの稼働中合算、メンバー要素は EMS top-level と同形式。
 
 ---
 
@@ -106,6 +115,7 @@ graph LR
 ### Base URL
 
 > **Base URL について**: 本番／テスト環境のホスト名は公開仕様には含めません。ご契約時に個別提供します。
+>
 > 以下ではパスプレフィックス以降を記述します。
 
 | 区分 | ホスト | パス |
@@ -118,7 +128,9 @@ graph LR
 **例**: `/status` を呼び出す場合 → `{APIホスト}/v2/ems/{id}/status`
 
 > ⚠️ **`/auth/refresh` のみ URL 体系が異なります**: `/v2/ems/{id}/` プレフィックスを**使用せず**、かつ **`{APIホスト}` とは別の `{認証ホスト}`** で提供されます（`{認証ホスト}/auth/refresh`）。`{APIホスト}/v2/ems/{id}/auth/refresh` ではありません。
+>
 > 本書ではこの 2 つのホストを `{APIホスト}` / `{認証ホスト}` と表記します（[§9.1 認証](#91-認証-authrefresh) でも同じ表記を使用）。いずれもご契約時に個別提供します。
+>
 > OpenAPI 定義では、`{APIホスト}` をトップレベルの `servers`（`baseUrl`）、`{認証ホスト}` を `/auth/refresh` オペレーション側の `servers`（`authBaseUrl`）として表現しています。
 
 ### 認証方式
@@ -178,7 +190,7 @@ sequenceDiagram
 | `Authorization` | ○ | `Bearer {token}` 形式 |
 | `Content-Type` | POST/PUT/PATCH 時 | `application/json; charset=utf-8` |
 | `Accept` | 任意 | `application/json`（デフォルト） |
-| `Idempotency-Key` | 任意 | `/control/active_power` 等で冪等性担保（最大 128 文字。形式と動作は [§9.4 の冪等性](#冪等性)） |
+| `Idempotency-Key` | 任意 | `/control/active_power` と `POST /baseline` で冪等性担保（最大 128 文字。形式と動作は [§9.4 の冪等性](#冪等性)） |
 | `X-Request-Id` | 任意 | クライアント側追跡用 ID（レスポンスにも返却） |
 
 #### レスポンスヘッダー（共通）
@@ -187,6 +199,7 @@ sequenceDiagram
 |---------|------|
 | `Content-Type` | `application/json; charset=utf-8` |
 | `X-RateLimit-Limit` / `X-RateLimit-Remaining` / `X-RateLimit-Reset` / `X-RateLimit-Reset-After` | レートリミット情報 |
+| `Retry-After` | 429 のレスポンスで返す。再試行までの秒数（整数。[§5.2](#52-レートリミット)）|
 | `X-Request-Id` | リクエスト時指定があれば返却 |
 
 ---
@@ -195,7 +208,7 @@ sequenceDiagram
 
 ### 3.1 統一リソースモデル（components[] ベース）
 
-本仕様 v2.0 では、すべてのリソースを **「1 連系点 + 1 つ以上の component」** という統一モデルで表現します。リソースは以下の **2 階層** で分類されます。
+本仕様では、すべてのリソースを **「1 連系点 + 1 つ以上の component」** という統一モデルで表現します。リソースは以下の **2 階層** で分類されます。
 
 #### 第 1 階層: 調整可否（`adjustable`）
 
@@ -204,7 +217,7 @@ EMS API からの能動指令（`/control/active_power`、FCR / DR / 需給調�
 | `adjustable` | 意味 | 主な制御インターフェース |
 |---|---|---|
 | `true` | EMS制御装置を介して連系点 Δ 電力を能動的に制御できる | `/control/active_power`（`delta_kw` / `fcr_response_kw` / DR 等）、市場 SKU 応札 |
-| `false` | 連系点の電力サイズを計測する。増出力・充放電・DR などの能動的な調整はできない（指令の扱いは下記の注記）| `/measurements/active_power` / `/measurements/energy`（計測）。出力制御は TSO 由来の `output_control_limit` を反映。FIP / non_subsidized の変動電源は `/control/active_power` の正の `delta_kw` による出力抑制のみ可（FIT は待機指令以外の指令の対象外）|
+| `false` | 連系点の電力を計測する。増出力・充放電・DR などの能動的な調整はできない（指令の扱いは下記の注記）| `/measurements/active_power` / `/measurements/energy`（計測）。出力制御は TSO 由来の `output_control_limit` を反映。FIP / non_subsidized の変動電源は `/control/active_power` の正の `delta_kw` による出力抑制のみ可（FIT は待機指令以外の指令の対象外）|
 
 #### 第 2 階層: 潮流の方向（`component_type`）
 
@@ -255,7 +268,7 @@ graph TB
 
 > **本モデルへの移行**: v1.x（battery 固定スキーマ、resource_type なし）は **`components: [{ component_type: "battery" }]`** の単 component サイトに対応する（v1.x の battery は概念上「調整可能」）。**ラベルとして「battery サイト」「発電所」等の表記は引き続き運用上使われるが、API スキーマでは `components[]` のみで判別する**。
 
-> **調整可否とサイト応札可否の関係**: サイト内に調整可能な component が 1 つも存在しない場合、能動応動系 SKU（`fcr` / `s-frr` / `frr` / `rr` / `rr-fit` / `compound` / `negawatt-spot`）への応札は不可。ただし予測投函型 SKU（`jepx-da` / `jepx-ttv`）は調整不可な PV / 風力等のサイトでも応札可能（市場には予測値を投函する。物理応動は不要だが、FIP / non_subsidized の PV 等は正の `delta_kw` による出力抑制の指令も受け付ける）。API 上は `site_capability.marketable` 配列でこの判定結果を表現する（[§3.5](#35-サイト分類フラグsite_capability--site_constraints) 参照）。
+> **調整可否とサイト応札可否の関係**: サイト内に調整可能な component が 1 つも存在しない場合、能動応動系 SKU（`fcr` / `s-frr` / `frr` / `rr` / `rr-fit` / `compound` / `negawatt-spot`）への応札は不可。ただし予測投函型 SKU（`jepx-da` / `jepx-ttv`）は調整不可な PV / 風力等のサイトでも応札可能（PV・風力の単機サイトでは、約定量（計画発電量）を `baseline_kw` に負値で指定し、`delta_kw: 0.0` で登録する。約定量より発電を抑える場合は、正の `delta_kw` を指定する。[§10.2](#102-jepx-スポット市場jepx-da前日約定)）。API 上は `site_capability.marketable` 配列でこの判定結果を表現する（[§3.5](#35-サイト分類フラグsite_capability--site_constraints) 参照）。
 
 ### 3.2 サイト構造（1 連系点モデル）
 
@@ -299,25 +312,26 @@ site.import_kwh / export_kwh は連系点での実測（自家消費分は含ま
 | **FIP-PV+蓄電（発電事業者）**| battery + generator(PV) | **FIP** | 可 | ✓ | ✓ | ✓ | ✓ | – |
 | **non_sub-PV+蓄電（卒FIT 等）**| battery + generator(PV) | non_subsidized | 可 | ✓ | ✓ | ✓ | ✓ | – |
 | **FIP 余剰売電型 自家消費** | battery + generator(PV) + consumer + 余剰送電契約 | **FIP**（余剰分）| 可（余剰のみ）| ✓ | ✓ | ✓ | ✓ (余剰量制約) | ✓ |
-| **完全自家消費型** | battery + generator + consumer | n/a（系統送電なし）| **不可** | △ (上げ方向（需要減）+ battery 内部応動) | △ | △ | **✗** | ✓ |
-| **工場+蓄電** | battery + consumer | n/a | **不可** | ✓ (双方向、battery 充放電で吸収) | ✓ | ✓ | **✗** | ✓ |
+| **完全自家消費型** | battery + generator + consumer | n/a（系統送電なし）| **不可** | ✓ (battery の放電と需要減による受電減で供出。逆潮流はできないので、受電量の範囲内) | ✓ | ✓ | **✗** | ✓ |
+| **工場+蓄電** | battery + consumer | n/a | **不可** | ✓ (battery の放電と需要減による受電減で供出。逆潮流はできないので、受電量の範囲内) | ✓ | ✓ | **✗** | ✓ |
 | **工場+自家発電** | generator + consumer | non_subsidized（余剰なし）| 通常不可 | △ (限定的、generator 出力制御 + DR) | △ | △ | **✗** | ✓ |
 | **FIP 単独 PV** | generator(PV) × 1 | **FIP** | 可 | **✗** | **✗** | **✗** | ✓ | – |
 | **単独 FIT-PV** | generator(PV) × 1 | FIT | 可 | **✗** | **✗** | **✗** | **✗** | – |
-| **単独需要家（DR）**| consumer × 1 | n/a | **不可** | △ (上げ方向のみ、消費削減。fcr は高速応答 DR で双方向、[§10.4](#104-一次調整力fcr)) | △ | △ | **✗** | ✓ |
+| **単独需要家（DR）**| consumer × 1 | n/a | **不可** | △ (消費削減で供出。供出できる量・時間が DR 仕様で限られる。fcr は高速応答 DR で双方向に応動、[§10.4](#104-一次調整力fcr)) | △ | △ | **✗** | ✓ |
 | **火力発電所** | generator(thermal) × 1 | non_subsidized | 可 | ✓ | ✓ | ✓ | ✓ | – |
 | **揚水発電所** | generator(pumped_storage) × 1 | non_subsidized | 可 | ✓ | ✓ | ✓ | ✓ | – |
 | **孤立島運転型** | battery + generator（consumer なし、`site_*_max_kw=0`）| n/a | **送受電なし** | – | – | – | – | – |
 
 凡例: **✓** = 応札可能 / **△** = 制約あり（詳細は注記参照）/ **✗** = 応札不可（明示的に制限される）/ **–** = 該当しない（component 構成上適用外、または当該構成では通常想定しない）
 
-> **JEPX 売電が「✗」となる条件**: `site_capability.reverse_flow_allowed: false` のサイトは **`jepx-da` / `jepx-ttv` への応札は不可**。これは JEPX が「卸電力市場で送電する」性質であるため。これらのサイトでも需給調整市場・ネガワット市場には参加可能性がある（受電方向の調整、消費削減等）。
+> **JEPX 売電が「✗」となる条件**: `site_capability.reverse_flow_allowed: false` のサイトは **`jepx-da` / `jepx-ttv` への応札は不可**。これは JEPX が「卸電力市場で送電する」性質であるため。買い約定に基づく充電・受電の計画は、`sku: null`（運用指令）で登録する。これらのサイトでも需給調整市場・ネガワット市場には参加可能性がある（受電方向の調整、消費削減等）。
 
-> **需給調整市場 (fcr/s-frr/frr/rr) の上げ・下げ方向**:
+> **需給調整市場 (fcr/s-frr/frr/rr/rr-fit) の上げ・下げ方向**:
 >
 > - **上げ調整** = 発電増・需要減（連系点では送電増 or 受電減。`delta_kw` は負）→ 逆潮流可能サイトは送電増（battery 放電・発電増）、不可サイトは受電減（消費削減（DR）・battery 放電による自家消費）で対応
 > - **下げ調整** = 発電減・需要増（連系点では送電減 or 受電増。`delta_kw` は正）→ battery 充電・発電抑制・需要増で対応
-> - 「△ (上げ方向のみ)」のサイトは典型的に DR 中心の参加形態となる
+> - 現行の需給調整市場の商品の ΔkW は上げ方向だけで、下げ方向は、FCR の応動と、JEPX の計画変更や余力活用に関する契約などの指令の場合である
+> - 「△」は、供出できる量・時間が DR 仕様で限られるサイト（battery を持たない需要家など）
 
 > **FIP 関連サイトの精算**: FIP 区分は API では明示的なフィールドとして返却しないが、`/measurements/energy` に **`fip_export_kwh`**（PV → 連系点直接送電）と **`battery.from_generator_kwh`**（PV → 蓄電池充電量）が個別に集計される。これによりプレミアム交付対象量はクライアント側で算出可能。`balancing_responsible: true` と `imbalance_kwh` でインバランス精算が完結。
 
@@ -327,7 +341,7 @@ site.import_kwh / export_kwh は連系点での実測（自家消費分は含ま
 
 逆潮流可否は `/specifications.site_capability.reverse_flow_allowed`（boolean）で表現されます。物理制約値（最大送電電力 kW）は `site_constraints.site_export_max_kw` で別途返却されますが、**可否判定そのものは `reverse_flow_allowed` 1 つで完結**します。
 
-#### サイト種類の分類（EMS 運用担当が登録時に判定）
+#### サイト種類の分類（EMS運用担当が登録時に判定）
 
 | サイト種類 | components 構成 | `site_export_max_kw` | `reverse_flow_allowed` | 備考 |
 |---|---|:--:|:--:|---|
@@ -363,7 +377,7 @@ site.import_kwh / export_kwh は連系点での実測（自家消費分は含ま
 | `dr_capable` | boolean | DR 応動可能か（consumer component を含み、その component の `dr_capable: true` の場合 `true`）|
 | `reverse_flow_allowed` | boolean | 逆潮流可否（`site_export_max_kw > 0` で `true`）|
 | `marketable` | `array<string>` | 市場応札適格 SKU の配列（応札可能な SKU のみを含む。下記参照）|
-| `balancing_responsible` | boolean | 計画値同時同量責任の有無（generator を含むサイトで FIP/non_subsidized 該当時に `true`、登録時に EMS運用担当が判定）|
+| `balancing_responsible` | boolean | 計画値同時同量責任の有無（FIP の電源と、計画値同時同量の責任を負う non_subsidized の電源で `true`。non_subsidized は契約による。登録時に EMS運用担当が判定）|
 | `non_firm_connection` | boolean | ノンファーム連系（抑制補償なし）か |
 
 > **将来追加予定の能力フラグ**: `reactive_power_capable`（無効電力応動可否）・`tso_dispatch_capable`（TSO 個別指令受信可否）。詳細は [§9.3](#93-仕様情報-specifications) と [§9.2.2](#922-statusdetails-詳細) を参照。
@@ -475,8 +489,8 @@ graph LR
 | フィールド | 文脈 | 意味 |
 |----------|------|------|
 | `current_kw` | `/status`, `/measurements/active_power`（全種別）| **連系点での絶対電力**（実測値、受電+/送電-）|
-| `delta_kw` | `/control/active_power`（サイト全体への指令、リクエスト=指令値）、`/control/active_power/schedules`（予定指令値）、`/status`（**実測差分** = `current_kw - baseline_kw`）、`/measurements/active_power`（実測差分の履歴）| **連系点基準の単方向Δ電力**。文脈により 2 つの意味を持つ:<br>・**指令時** (`/control/active_power` リクエスト・`/control/active_power/schedules`): 指令された目標Δ電力（指令値）。需給調整市場の SKU では TSO の指令値で、ΔkW 約定量は原則としてその上限（[§10.5](#105-二次三次調整力s-frr--frr--rr--rr-fit)）<br>・**実測時** (`/status`, `/measurements/active_power`): `current_kw - baseline_kw` の実測差分（実応動結果）<br>FCR を除く全 SKU で使用。連系点目標 = `baseline_kw + delta_kw` |
-| `dispatched_delta_kw` | `/status`（全種別、現在配信中の指令値）、`/measurements/active_power`（履歴） | **現在実行中のスケジュールから配信された指令Δ電力**（指令時の `delta_kw` のスナップショット）。`/status` の `delta_kw`（実測）と並列で返し、達成度 = `delta_kw / dispatched_delta_kw` を即算出可能。実行中のスケジュールがない時（指令未配信時、指令の終了後）は `null`。FCR のみ実行中も `null`（FCR は `fcr_response_kw` で応動量を表現）。`site_kw` 指令では `site_kw − baseline_kw`。待機指令（`sku: null` かつ `delta_kw: 0.0`）と、`delta_kw: 0.0` の指令（応動量 0 の指令、[§9.4](#バリデーション)。`site_kw` が `baseline_kw` と等しい `site_kw` 指令も同じ）では `0`（達成度は算出しない）。`status: 9`（out of service）の間はスケジュールを実行しないため `null` |
+| `delta_kw` | `/control/active_power`（サイト全体への指令、リクエスト=指令値）、`/control/active_power/schedules`（予定指令値）、`/status`（**実測差分** = `current_kw - baseline_kw`）、`/measurements/active_power`（実測差分の履歴）| **連系点基準の単方向Δ電力**。文脈により 2 つの意味を持つ:<br>・**指令時** (`/control/active_power` リクエスト・`/control/active_power/schedules`): 指令された目標Δ電力（指令値）。需給調整市場の SKU では TSO の指令値で、ΔkW 約定量は原則としてその上限（[§10.5](#105-二次三次調整力s-frr--frr--rr--rr-fit)）。二次調整力①（`s-frr`）の分を含めるかどうかは、指令方法による（[§7](#7-市場応札-sku-一覧) の注記）<br>・**実測時** (`/status`, `/measurements/active_power`): `current_kw - baseline_kw` の実測差分（実応動結果）<br>FCR を除く全 SKU で使用。連系点目標 = `baseline_kw + delta_kw` |
+| `dispatched_delta_kw` | `/status`（全種別、現在配信中の指令値）、`/measurements/active_power`（履歴） | **現在実行中のスケジュールから配信された指令Δ電力**（指令時の `delta_kw` のスナップショット）。`/status` の `delta_kw`（実測）と並列で返し、達成度 = `delta_kw / dispatched_delta_kw` を即算出可能（`dispatched_delta_kw` が 0 の時間帯と、FCR を含む `compound` では算出しない）。実行中のスケジュールがない時（指令未配信時、指令の終了後）は `null`。FCR のみ実行中も `null`（FCR は `fcr_response_kw` で応動量を表現）。`site_kw` 指令では `site_kw − baseline_kw`。待機指令（`sku: null` かつ `delta_kw: 0.0`）と、`delta_kw: 0.0` の指令（応動量 0 の指令、[§9.4](#バリデーション)。`site_kw` が `baseline_kw` と等しい `site_kw` 指令も同じ）では `0.0`（達成度は算出しない）。`status: 9`（out of service）の間はスケジュールを実行しないため `null` |
 | `contracted_kw` | `/control/active_power`（リクエスト・レスポンス、任意）、`/control/active_power/schedules` | **ΔkW 約定量**（連系点基準の単方向Δ電力。符号で約定の方向を示す。現行の需給調整市場の約定は上げ方向なので通常は負値だが、正値（下げ方向の約定量）も受け付ける。`delta_kw` の符号とは独立で、約定の向きと逆向きの指令にも指定できる）。`s-frr` / `frr` / `rr` / `rr-fit` の指令で、指令値（`delta_kw`）とは別に約定量を渡す。EMS はこの容量を供出可能状態で維持する（[§9.4](#バリデーション)）|
 | `fcr_response_kw` | `/control/active_power`（FCR 応動時のみ、サイト全体への指令）、`/control/active_power/schedules`、`/status/details`、`/measurements/active_power` | **FCR 応動可能量（双方向幅、絶対値。指令では 0 より大きい値）**。±`fcr_response_kw` の範囲で周波数偏差に応じて自動応動（応動レンジ = `baseline_kw ± fcr_response_kw`。`compound` で `delta_kw` が 0.0 以外の間は、指令値の水準 `baseline_kw + delta_kw` を中心に重なり、同方向は上限でクリップされる。[§7.4](#74-複合商品-compound)）|
 | `baseline_kw` | 全体 | **基準電力**（精算・履行評価用）|
@@ -489,7 +503,8 @@ FCR以外（単方向Δ指令）:
   連系点目標電力（概念値）    = baseline_kw + delta_kw    （指令時、/control/active_power リクエストの delta_kw を使用）
   delta_kw（実測）            = current_kw - baseline_kw  （/status, /measurements/active_power）
   dispatched_delta_kw         = 実行中スケジュールからの配信値（/status・/measurements/active_power、実行中のスケジュールがない時は null）
-  達成度（参考）              = delta_kw / dispatched_delta_kw   （クライアント側で算出）
+  達成度（参考）              = delta_kw / dispatched_delta_kw   （クライアント側で算出。dispatched_delta_kw が 0 の時間帯と、
+                               FCR を含む compound では算出しない）
 
 FCR（双方向応動幅）:
   応動レンジ                  = [baseline_kw - fcr_response_kw, baseline_kw + fcr_response_kw]
@@ -511,7 +526,7 @@ FCR（双方向応動幅）:
 | consumer + battery のサイト | +1000（消費中）| 300kW 受電増（下げ指令、battery 充電）| **+300** | 受電増 |
 | `generator` | −1500（発電中）| 出力制御 800kW へ（下げ指令）| **+700** | 送電減（発電抑制）|
 
-> 上げ・下げは需給調整市場の定義（上げ = 発電増・需要減、下げ = 発電減・需要増）による。連系点基準の `delta_kw` では、上げが負、下げが正になる。現行の需給調整市場の商品の約定は上げ方向だけで、下げ指令は JEPX の計画変更や余力活用に関する契約などの場合である（本 API は、指令値・約定量とも、どちらの符号も受け付ける）。
+> 上げ・下げは需給調整市場の定義（上げ = 発電増・需要減、下げ = 発電減・需要増）による。連系点基準の `delta_kw` では、上げが負、下げが正になる。現行の需給調整市場の商品の約定は上げ方向だけで、下げ方向は、FCR の応動と、JEPX の計画変更や余力活用に関する契約などの指令の場合である（本 API は、指令値・約定量とも、どちらの符号も受け付ける）。
 
 #### FCR の応動可能量の典型
 
@@ -530,13 +545,14 @@ FCR（双方向応動幅）:
 | generator 単機サイト | `delta_kw`（baseline_kw は負値で計画発電量を表現。正値の `delta_kw` で発電抑制、負値で発電増。PV・風力（`pv` / `wind`）の増出力は不可、[§9.4](#94-有効電力制御-controlactive_power)）/ `fcr_response_kw`（FCR時）|
 | `components.length ≥ 2` のサイト | サイト全体の `delta_kw`（FCR以外）/ `site_kw`（連系点絶対値、`delta_kw` の代わり）/ `fcr_response_kw`（FCR時）。各 component への配分は EMS が行う（[§9.4](#94-有効電力制御-controlactive_power)）|
 
-単機サイトでも `delta_kw` の代わりに `site_kw`（連系点の絶対値）を指定できる（冗長）。
+単機サイトでも `delta_kw` の代わりに `site_kw`（連系点の絶対値）を指定できる（単機サイトでは `delta_kw` の指令と同じ意味になる）。
 
 > **`delta_kw` と `fcr_response_kw` の必須・禁止ルール**:
 >
 > - **FCR の場合（`sku: "fcr"`）**: `fcr_response_kw` が **必須**、`delta_kw` は **指定不可**
 > - **複合商品の場合（`sku: "compound"`）**: `delta_kw` が **必須**、`fcr_response_kw` は **複合に FCR を含む場合のみ指定可**（[§7.4](#74-複合商品-compound) 参照）
 > - **上記以外の SKU**: `delta_kw` が **必須**（`site_kw` を指定する場合を除く。`site_kw` と `delta_kw` は同時指定不可）、`fcr_response_kw` は **指定不可**
+>
 > 違反時は 400 エラー（[§9.4 バリデーション](#バリデーション) 参照）。
 
 > **互換性に関する注意**: v1.x の `power_kw`（充電+/放電-）は v2 で **`delta_kw` にリネーム**された。値の符号方向は連系点基準（受電+/送電-）と**同一**。v2 では `delta_kw` を battery 限定から **全種別の指令フィールド**（連系点基準Δ電力）に拡張した。詳細は [§A.2 移行ガイド](#a2-既存蓄電所クライアントの差分破壊的変更含む) 参照。
@@ -552,7 +568,7 @@ FCR（双方向応動幅）:
 | **電力種別** | **本仕様の電力・電力量フィールドはすべて有効電力 (Active Power, kW) ベース**。無効電力 (Reactive Power, kvar)・皮相電力 (Apparent Power, kVA)・力率 (Power Factor) は本 API のスコープ外（EMS制御装置（PCS）側で自律管理）。需給調整市場・JEPX・容量市場・ネガワット市場はすべて有効電力 kW で取引されるため、本仕様で十分カバーされる。電圧調整サービス等で無効電力対応が必要になった場合は将来バージョンで拡張検討 |
 | **単位** | 電力値: kW（有効電力）、電力量値: kWh（有効電力量）、周波数: Hz |
 | **数値精度** | **kW 値および kWh 値は小数点以下 1 桁まで**（例: `1500.0`、`-45.2`）。リクエスト・レスポンス・JSON 例は全て 1 桁の小数表記で統一。送信側が整数値（`1500`）を送っても受理（サーバー側で `1500.0` として正規化）。% 値・周波数値の精度は本仕様では規定しない |
-| **日時形式** | ISO 8601 形式、**全て UTC**（末尾 `Z` 必須）。例: `2025-06-13T10:30:00Z`。本書のサンプルは **`2025-06-13` を基準日**として記述しています（VPP API 仕様書は `2026-04-04` を基準日とします）|
+| **日時形式** | ISO 8601 形式、**全て UTC**（末尾 `Z` 必須）。例: `2025-06-13T10:30:00Z`。本書のサンプルは主に **`2025-06-13` を基準日**として記述しています（`/baseline` とエラーの例は別の日時。VPP API 仕様書は `2026-04-04` を基準日とします）|
 | **EMS ID** | 16 バイト（128bit）UUID を 32 文字 hex で表記（ハイフン無し）。文字種: 0-9, a-f（小文字）|
 | **冪等性キー** | `/control/active_power` と `POST /baseline` のリクエストヘッダー `Idempotency-Key`（任意、最大 128 文字、24 時間保持。形式と動作は [§9.4 の冪等性](#冪等性)）|
 | **`null` と省略** | レスポンスで値が `null` の項目は、必須項目（OpenAPI YAML の `required`）を除き、キーごと省略されることがある。クライアントはキーが存在しない場合を `null` と同等に扱う |
@@ -566,6 +582,7 @@ FCR（双方向応動幅）:
 | **1000 回** | **1 時間** | EMS ID 単位、スライディングウィンドウ |
 
 > **単一バケットである点に注意**: 物理 EMS API は参照系・制御系を区別せず、`/auth/refresh` を除く全エンドポイントで **1 つのバケット**（1000 回/時）を共有します。参照ポーリングを高頻度で回すと市場応動時の `/control/active_power` が枯渇し得るため、クライアント側で参照系の呼び出し予算を確保してください。
+>
 > 複数サイトを束ねる運用では、参照系（1000 回/時）と制御系（200 回/時）を**独立したバケット**で管理する [VPP API](vpp-api-v1.md#24-レートリミット) の利用を推奨します。
 
 > **`/auth/refresh` のレートリミット**: 認証エンドポイント（`{認証ホスト}`）は API 本体とは別ホストのため上記バケットには含まれず、**Refresh Token 単位の独立したバケット**が適用されます（物理 EMS API・VPP API 共通）。上限値は API 本体と同じ **1000 回 / 1 時間**（スライディングウィンドウ）で、カウント単位のみ EMS ID / VPP ID ではなく Refresh Token になります。Access Token の有効期限は 30 日のため、通常運用でこの上限に達することはありません。
@@ -596,7 +613,7 @@ FCR（双方向応動幅）:
 | 5 | **有効電力スケジュール管理** | `/control/active_power/schedules` | GET/DELETE | 全 | 取得（**過去 30 日 〜 未来 90 日**）・取り消し（未実行は削除、実行中は打ち切り。時間帯指定も可）。kW 系スケジュールのみ管理（無効電力スケジュールは将来 `/control/reactive_power/schedules` で別途追加予定）|
 | 6 | **ベースライン管理** | `/baseline` | GET/POST | `consumer` component を含むサイト | DR 履行評価用の **30 分粒度ベースライン値**（kW）の登録・取得。算定ロジックはアグリゲーター側、API は値ストア（[§9.6](#96-ベースライン管理-baseline) 参照）|
 | 7 | **瞬時電力履歴** | `/measurements/active_power` | POST | 全 | 時系列電力値（kW）。**保管 60 日 / サンプリング間隔 `1` / `60` / `1800` / `3600` / `86400` 秒の 5 値（デフォルト 60）/ 取得期間 最大 31 日**。共通: `current_kw` / `delta_kw` / `dispatched_delta_kw` / `fcr_response_kw` / `baseline_kw` / `actual_frequency` / `active_sku` / `compound_breakdown`（`compound` の指令の実行中）。種別固有: `soc`（battery）/ `irradiance_w_m2`（generator PV）/ `output_control_limit`（battery / generator）/ `dr_active` / `dr_target_reduction_kw` / `dr_actual_reduction_kw`（consumer）/ `components`（`components.length ≥ 2` のサイト）。**最大時系列ポイント数 44,640 件**（31日 × 24時間 × 60ポイント/時 = 60秒間隔基準。期間と `interval_seconds` の組み合わせで決まる） |
-| 8 | **電力量履歴** | `/measurements/energy` | POST | 全 | 期間内累積電力量（kWh）。**保管 12 か月（365 日）/ 最小集計単位 60 秒 / レスポンスは常に `data[]` 形式（省略時は期間全体 1 レコード、`interval_seconds`（`1800` / `3600` / `86400`）指定でコマ別・日次の時系列）**。共通: `import_kwh` / `export_kwh` / `baseline_kwh`。助成区分別: `fit_export_kwh` / `fip_export_kwh` / `non_subsidized_export_kwh`。抑制量内訳: `curtailed_kwh` / `fit_curtailed_kwh` / `non_firm_curtailed_kwh` / `manual_curtailed_kwh`。インバランス: `imbalance_kwh`（FIP/non_sub）。DR 履行: `dr_delivered_kwh` / `dr_dispatched_count` / `dr_total_dispatched_minutes`。経路追跡（`components.length ≥ 2` のサイト）: `self_consumed_kwh` / `grid_to_load_kwh` / `from_generator_kwh` / `from_grid_kwh` / `to_grid_kwh` / `to_load_kwh` / `to_battery_kwh`。負荷消費: `consumption_kwh`。集計ルールは [§9.8 集計ルール](#集計ルール) 参照 |
+| 8 | **電力量履歴** | `/measurements/energy` | POST | 全 | 期間内累積電力量（kWh）。**保管 12 か月（365 日）/ 最小取得期間 60 秒 / レスポンスは常に `data[]` 形式（省略時は期間全体 1 レコード、`interval_seconds`（`1800` / `3600` / `86400`）指定でコマ別・日次の時系列）**。共通: `import_kwh` / `export_kwh` / `baseline_kwh`。助成区分別: `fit_export_kwh` / `fip_export_kwh` / `non_subsidized_export_kwh`。抑制量内訳: `curtailed_kwh` / `fit_curtailed_kwh` / `non_firm_curtailed_kwh` / `manual_curtailed_kwh`。インバランス: `imbalance_kwh`（FIP/non_sub）。DR 履行: `dr_delivered_kwh` / `dr_dispatched_count` / `dr_total_dispatched_minutes`。経路追跡（`components.length ≥ 2` のサイト）: `self_consumed_kwh` / `grid_to_load_kwh` / `from_generator_kwh` / `from_grid_kwh` / `to_grid_kwh` / `to_load_kwh` / `to_battery_kwh`。負荷消費: `consumption_kwh`。集計ルールは [§9.8 集計ルール](#集計ルール) 参照 |
 | 9 | **運転計画** | `/serviceplan` | GET | 全 | 30 分刻み 48 件運転計画 |
 
 > **FCR パラメータについて**: 一次調整力（FCR）応動の動作パラメータ（基準周波数、不感帯、調定率）は **EMS運用担当による事前設定のみ** で、API からの変更はサポートしません。FCR 応動状態の確認は `/status` の `fcr_active`、および `/status/details` の `fcr_response_kw`（0 より大きければ FCR を含む指令の実行中。[§9.2.2](#922-statusdetails-詳細)）と `active_sku` で参照してください（v1.x の `/fcr/config` は廃止）。
@@ -622,14 +639,14 @@ FCR（双方向応動幅）:
 
 > ※battery: battery の `negawatt-spot` は、consumer component を含むサイトでの放電による負荷補填に限る（逆潮流させない。battery 単機サイト・consumer を含まないサイトは不可。[§9.4](#dr-指示の追加バリデーション)）。
 
-> 表の列は **component_type 単位** の応札可否を示す。`components.length ≥ 2` のサイトは各 component の能力の OR 集約として応札可能 SKU が決まる（[§3.1](#31-統一リソースモデルcomponents-ベース) 参照）。
+> 表の列は **component_type 単位** の応札可否を示す。`components.length ≥ 2` のサイトの応札可能 SKU は、各 component の能力の OR 集約に、サイトの制約（逆潮流の可否・制度区分。[§3.3](#33-サイトの典型構成)）を加えて判定する（結果は `site_capability.marketable`。[§3.1](#31-統一リソースモデルcomponents-ベース)、[§3.5](#35-サイト分類フラグsite_capability--site_constraints) 参照）。
 
 > ※ **generator は `generator_kind` × `incentive_type` で参加可否が決定**。`△` は条件付き可（[§7.3 SKU × generator_kind 対応表](#73-sku--generator_kind-対応表) 参照）。**`incentive_type: "fit"` の電源は需給調整市場・JEPX 全 SKU で応札不可**（FIT制度で売電先固定のため）。
 
 > **複合商品（`compound`）について**: 不等時性を考慮した需給調整市場の前日商品（[§7.4 複合商品](#74-複合商品-compound) 参照）。
 >
 > - **対象商品**: **一次調整力 (`fcr`) / 二次調整力① (`s-frr`) / 二次調整力② (`frr`) / 三次調整力① (`rr`)** の中から **2 商品以上の組み合わせ** を 1 つの約定で兼ねる。
-> - **応動制御**: `delta_kw`（FCR 以外の商品に対する TSO の指令値。原則として、FCR 以外の商品の ΔkW 約定量の最大値が上限）と `fcr_response_kw`（FCR 部分の双方向応動幅、FCR を含む場合）で行う。
+> - **応動制御**: `delta_kw`（FCR 以外の商品に対する指令値（TSO の指令に基づき、アグリゲーターが本 API で渡す値）。原則として、FCR 以外の商品の ΔkW 約定量の最大値が上限）と `fcr_response_kw`（FCR 部分の双方向応動幅、FCR を含む場合）で行う。
 > - **複合 ΔkW 約定量**: **複合 ΔkW 約定量を一次を含む全商品の最大値とする内数ロジック**で運用される。
 > - **約定量の内訳**: `compound_breakdown`（任意）で渡す。
 > - **対象外の商品**: **`rr-fit`（三次調整力②）は FIT 電源の予測誤差吸収のための別建て市場（応札主体は調整力供出者であり FIT 電源自体は応札しない）で、複合商品の対象外**。
@@ -637,10 +654,11 @@ FCR（双方向応動幅）:
 > **二次調整力①（`s-frr`）の LFC 信号**: 二次調整力①は、一般送配電事業者が専用線オンラインで LFC 制御周期（0.5 秒〜数十秒）ごとに指令する商品で、簡易指令システムでは参入できない（取引規程別冊（二次調整力①）第 26 条・第 35 条）。本 API のスケジュールは受付の 1 分先からの登録のため、LFC 信号への追従は本 API の範囲外とする。
 >
 > - **受け付ける指令**: `sku: "s-frr"` の指令と、`s-frr` を含む `compound` の指令は受け付ける。
-> - **LFC 信号**: EMS が一般送配電事業者から専用線で直接受ける構成とし、その接続と応動は本仕様では規定しない。
-> - **`delta_kw`**: 本 API には約定の時間帯を登録し、`delta_kw` は通常 0.0 とする（一般送配電事業者との協議で、本 API 経由で渡す指令値がある場合だけ、その値を指定する。LFC 信号による秒単位の変化は含めない。`frr` / `rr` を含む `compound` では、`frr` / `rr` に対する指令値を指定する）。
-> - **約定量**: `contracted_kw`（`compound` は `compound_breakdown`）で渡せる（どちらも任意）。
-> - **複合約定の指令方法**: `s-frr` を含む複合約定の指令方法は、原則として属地エリアの一般送配電事業者と協議した方法による（取引規程別冊（複合約定）第 35 条・別表３。組み合わせごとの扱いは別表３を参照）。
+> - **`delta_kw`**: `delta_kw` は、アグリゲーターが本 API で渡す、FCR 以外の商品に対する指令値である。二次調整力①の分を含むかどうかは、次のとおり指令方法による。
+> - **LFC 信号を設備が専用線で直接受ける構成**: 二次調整力①の LFC 信号を、設備が専用線で一般送配電事業者から直接受ける構成では、その分はアグリゲーターの指令値に含まれない（本 API の範囲外。専用線の接続と応動は本仕様では規定しない）。本 API には約定の時間帯を登録する。この場合、`sku: "s-frr"` の指令と、FCR 以外の商品が `s-frr` だけの `compound` の指令では、`delta_kw` は通常 0.0 のままになる（`frr` / `rr` を含む `compound` では、`frr` / `rr` に対する指令値を指定する）。
+> - **アグリゲーターが二次調整力①の分を含む指令値を渡す場合**: `delta_kw` に含める（`sku: "s-frr"` の指令では、その指令値を `delta_kw` に指定する）。
+> - **どちらになるか**: 属地エリアの一般送配電事業者との協議で決まる指令方法による。取引規程では、二次調整力①を二次調整力②・三次調整力①・三次調整力②と組み合わせて約定した場合、二次調整力②・三次調整力①・三次調整力②の指令方法も協議による、としている（取引規程別冊（複合約定）第 35 条・別表３の引用。三次調整力②（`rr-fit`）は本 API では `compound` の対象外。一次調整力と二次調整力①だけの組み合わせでは、二次調整力①は二次調整力①の方法）。
+> - **約定量**: `contracted_kw`（`compound` は `compound_breakdown`）で渡せる（どちらも任意）。約定量の内訳（`compound_breakdown`）と複合 ΔkW 約定量には、どの場合も二次調整力①を含める。
 
 > **`sku: null` の用途**: **市場応札を伴わない運用指令**全般で使用（充電・放電・待機・自家消費・テスト運転等）。`sku` フィールドの省略も `null` と同等に扱われます。`active_sku: null`（応動状態フィールド）の表現と整合。詳細は [§10.7](#107-非市場応札の運用指令sku-null) 参照。
 
@@ -673,7 +691,7 @@ FCR（双方向応動幅）:
 | `thermal` | ○ | ○ | ○ | ○ | ○ | ○ | ○ FIP/non-sub | ○ FIP/non-sub | ディスパッチ可能・調整力主力 |
 | `pumped_storage` | ○ | ○ | ○ | ○ | ○ | ○ | ○ FIP/non-sub | ○ FIP/non-sub | 双方向（発電/ポンプ運転）|
 | `biomass` | △ | ○ | ○ | ○ | ○ | ○ | ○ FIP/non-sub | ○ FIP/non-sub | FCR は応答速度要件次第 |
-| `hydro` | △ | △ | ○（調整可能型）| ○ | ○ | △ | ○ FIP/non-sub | ○ FIP/non-sub | 調整可能型のみ調整力可 |
+| `hydro` | △ | △ | ○（調整可能型）| ○（調整可能型）| ○（調整可能型）| △ | ○ FIP/non-sub | ○ FIP/non-sub | 調整可能型のみ調整力可 |
 | `pv` | - | - | - | - | - | - | ○ FIP/non-sub | ○ FIP/non-sub | 変動電源・出力制御のみ |
 | `wind` | - | - | - | - | - | - | ○ FIP/non-sub | ○ FIP/non-sub | 変動電源・出力制御のみ |
 | `other` | 個別判定 | 個別判定 | 個別判定 | 個別判定 | 個別判定 | 個別判定 | 個別判定 | 個別判定 | 設備特性により判定 |
@@ -703,7 +721,7 @@ FCR（双方向応動幅）:
 複合商品は **「最大量を入札した商品」+「他商品はその内数として包含」** という構造を取る。
 
 ```
-リソース能力:    2,000 kW/分の出力上昇可能な発電機
+リソース能力:    15 MW 以上を放電できる蓄電池
 複合応札:        一次  5MW  + 二次①  8MW + 二次② 10MW + 三次① 15MW
                 ↓ 各商品の必要応動タイミングが異なる
 複合 ΔkW 約定量: max(5, 8, 10, 15) = 15 MW   ← 全商品の最大値（三次①）、これを供出可能状態に維持
@@ -717,14 +735,16 @@ FCR（双方向応動幅）:
 
 **本 API での表現**: 複合 ΔkW 約定量は、需給調整市場の定義どおり、一次を含む全商品の ΔkW 約定量の最大値とする。本 API では、指令値と約定量を次の 3 つの項目に分けて渡す。
 
-- **`delta_kw`**: 単方向の商品（`s-frr` / `frr` / `rr`）に対する TSO の指令値（`s-frr` の LFC 信号は含めない。[§7](#7-市場応札-sku-一覧) の注記）。指令値で、原則として `s-frr` / `frr` / `rr` の約定量の最大値を上限に変わる（余力活用に関する契約がある場合は、この範囲を超えることがある。最初の指令を受けるまでは 0.0。[§10.5](#105-二次三次調整力s-frr--frr--rr--rr-fit)）。
+- **`delta_kw`**: アグリゲーターが本 API で渡す、単方向の商品（FCR 以外の商品。`s-frr` / `frr` / `rr`）に対する指令値（二次調整力①の LFC 信号を設備が専用線で TSO から直接受ける構成では、`s-frr` の分は含まれない。アグリゲーターが `s-frr` の分を含む指令値を渡す場合は、含める。どちらになるかは、属地エリアの一般送配電事業者との協議で決まる指令方法による。[§7](#7-市場応札-sku-一覧) の注記）。指令値で、原則として `s-frr` / `frr` / `rr` の約定量の最大値を上限に変わる（余力活用に関する契約がある場合は、この範囲を超えることがある。最初の指令を受けるまでは 0.0。[§10.5](#105-二次三次調整力s-frr--frr--rr--rr-fit)）。
 - **`fcr_response_kw`**: 一次の ΔkW 約定量（規程上は上げ方向の量。本 API は同じ幅を上下両方向の応動幅として扱う）。
-- **`compound_breakdown`**（任意）: 約定量の内訳。
+- **`compound_breakdown`**（任意）: 約定量の内訳（`delta_kw` に `s-frr` の分を含めるかどうかにかかわらず、`s-frr` の約定量を含める）。
 
 複合 ΔkW 約定量は、次のとおり求める。
 
 - **`compound_breakdown` を指定した場合**: max(`s-frr` / `frr` / `rr` の絶対値の最大値, `fcr_response_kw`)
 - **`compound_breakdown` を省略した場合**: max(`|delta_kw|`, `fcr_response_kw`)（`delta_kw` を約定量とみなす）
+
+暫定スケジュール（`delta_kw: 0.0`）で約定量（`contracted_kw` / `compound_breakdown`）を省略すると、約定量は 0（FCR を含む `compound` は `fcr_response_kw`）とみなされ、EMS は指令型の商品の分の容量を維持しない。容量を維持させる場合は約定量を指定する。
 
 一次が最大の約定（例: 一次 2,000 kW + 三次① 1,000 kW）では、`fcr_response_kw`（2000.0）が `|delta_kw|`（1000.0 以下）を超える（v2.3 までは `fcr_response_kw` を `|delta_kw|` 以下に制限していたため、この約定は登録できなかった）。
 
@@ -734,9 +754,9 @@ FCR（双方向応動幅）:
 
 | フィールド | 必須 / 任意 | 意味 |
 |------|:--:|------|
-| `delta_kw` | **必須** | FCR 以外の SKU（`s-frr` / `frr` / `rr`）に対する TSO の指令値（単方向 Δ。0.0 も可）。原則として FCR 以外の SKU の ΔkW 約定量の最大値が上限で、約定量と同じ量の指令ではこの最大値と一致する |
+| `delta_kw` | **必須** | アグリゲーターが本 API で渡す、FCR 以外の SKU（`s-frr` / `frr` / `rr`）に対する指令値（単方向 Δ。0.0 も可）。原則として FCR 以外の SKU の ΔkW 約定量の最大値が上限で、約定量と同じ量の指令ではこの最大値と一致する。`s-frr` の分は、LFC 信号を設備が専用線で TSO から直接受ける構成では含まれず、アグリゲーターが `s-frr` の分を含む指令値を渡す場合は含める（[§7](#7-市場応札-sku-一覧) の注記）|
 | `fcr_response_kw` | FCR を含む場合のみ指定 | FCR 部分の双方向応動幅（0 より大きい絶対値。一次が最大の約定では `\|delta_kw\|` を超える。スタンドアロン FCR と同じ意味）|
-| `compound_breakdown` | **任意** | 複合に含まれる**全 SKU の ΔkW 約定量の内訳**（FCR を含む場合は `fcr_response_kw` キーも含められる。このキーは任意）。指定した場合、EMS は内訳から求めた複合 ΔkW 約定量（上記「本 API での表現」）分の容量を供出可能状態で維持する。省略した場合は、`\|delta_kw\|` と `fcr_response_kw` の大きいほうを複合 ΔkW 約定量とみなす |
+| `compound_breakdown` | **任意** | 複合に含まれる**全 SKU の ΔkW 約定量の内訳**（FCR を含む場合は `fcr_response_kw` キーも含められる。FCR 以外の商品が 2 つ以上ある場合、このキーは任意。一次と FCR 以外の 1 商品だけの複合で内訳を渡す場合は、このキーも含める）。指定した場合、EMS は内訳から求めた複合 ΔkW 約定量（上記「本 API での表現」）分の容量を供出可能状態で維持する。省略した場合は、`\|delta_kw\|` と `fcr_response_kw` の大きいほうを複合 ΔkW 約定量とみなす |
 
 ```json
 {
@@ -764,9 +784,9 @@ FCR（双方向応動幅）:
 
 **バリデーションルール（指定された場合のみ）**:
 
-- キー数 ≥ 2（単一商品なら `compound` を使わず単独 SKU で応札）
+- キー数 ≥ 2（単一商品なら `compound` を使わず単独 SKU で応札）。一次と FCR 以外の 1 商品だけの複合で内訳を渡す場合は、`fcr_response_kw` キーも含める（含めないとキー数が 1 になり、400 `compound_breakdown_invalid_key`）
 - 許可されるキーは `fcr_response_kw` / `s-frr` / `frr` / `rr` のみ（`rr-fit` 等は不可）
-- `compound_breakdown.fcr_response_kw` を含む場合、**トップレベル `fcr_response_kw` と一致**（トップレベルの `fcr_response_kw` を指定していない場合も不一致とし、400 `compound_breakdown_max_mismatch`。トップレベルだけを指定し、内訳にこのキーを含めないのは可）
+- `compound_breakdown.fcr_response_kw` を含む場合、**トップレベル `fcr_response_kw` と一致**（トップレベルの `fcr_response_kw` を指定していない場合も不一致とし、400 `compound_breakdown_max_mismatch`。トップレベルだけを指定し、内訳にこのキーを含めないのは、FCR 以外の商品が 2 つ以上ある場合は可）
 - **`fcr_response_kw` の値は 0 より大きい**（双方向応動幅のため絶対値。0 以下は、トップレベルとの一致より先に判定し、400 `compound_breakdown_sign_mismatch`）
 - **`s-frr` / `frr` / `rr` の値は互いに同符号**（符号で約定の方向を示す。`delta_kw` の符号とは一致しなくてよく、約定の向きと逆向きの指令（余力活用に関する契約。[§10.5](#105-二次三次調整力s-frr--frr--rr--rr-fit)）にも内訳を付けられる。v2.3 までは `delta_kw` と同符号に制限していた）。0 は指定できない（約定のない商品のキーは含めない）
 - `s-frr` / `frr` / `rr` の値と `|delta_kw|` の大小は検証しない（指令値は原則として約定量の範囲内だが、余力活用に関する契約があるリソースには約定量の範囲を上回る指令がある。[§10.5](#105-二次三次調整力s-frr--frr--rr--rr-fit)。v2.3 までは「最大値 = `|delta_kw|`」で、各値も `|delta_kw|` 以下に制限していた）
@@ -779,7 +799,7 @@ FCR（双方向応動幅）:
 |---|---|---|---|---|
 | `fcr_response_kw` | **自律応動**（EMS制御装置が周波数偏差検知）| 周波数信号（系統から直接）| 双方向 | `baseline_kw ± fcr_response_kw`（トップレベル。`delta_kw` が 0.0 以外の間は、指令値の水準 `baseline_kw + delta_kw` を中心に重なる。下記「同時応動時の重畳とクリップ」）|
 | `frr` / `rr` | **指令型**（TSO の指令に従って出力を変える商品）| TSO → アグリゲーター → API → EMS | 単方向（`delta_kw` の符号の向きに応動）| `baseline_kw + delta_kw`（指令値。`compound_breakdown.<sku>` は各商品の約定量）|
-| `s-frr` | **LFC 型** | LFC 信号は TSO → EMS（専用線。本 API の範囲外）。本 API には約定の時間帯を登録する（約定量の指定は任意）| 単方向（約定の向き。LFC 信号による）| LFC 信号による応動は本仕様では規定しない。`s-frr` の分は `delta_kw` に含めない（FCR 以外の商品が `s-frr` だけの場合、`delta_kw` は通常 0.0。[§7](#7-市場応札-sku-一覧) の注記）。`compound_breakdown.s-frr` は約定量 |
+| `s-frr` | **LFC 型** | 指令方法による（[§7](#7-市場応札-sku-一覧) の注記）。LFC 信号を設備が専用線で直接受ける構成では、TSO → EMS（専用線。本 API の範囲外）で、本 API には約定の時間帯を登録する（約定量の指定は任意）。アグリゲーターが `s-frr` の分を含む指令値を渡す場合は、アグリゲーター → API → EMS | 単方向（約定の向き。LFC 信号、または指令値による）| LFC 信号への追従は本 API の範囲外で、LFC 信号による応動は本仕様では規定しない。LFC 信号を設備が専用線で直接受ける構成では、`s-frr` の分は `delta_kw` に含まれない（FCR 以外の商品が `s-frr` だけの場合、`delta_kw` は通常 0.0 のまま）。アグリゲーターが `s-frr` の分を含む指令値を渡す場合は、`delta_kw` に含める。`compound_breakdown.s-frr` は、どの場合も約定量 |
 
 > **同時応動時の重畳とクリップ**: 各 SKU の活性化タイミングが異なるため瞬間最大は max(各値) で十分（内数ロジック）。万一 FCR とほかの SKU が同方向で重畳した場合は、リソース容量の超過を防ぐため、`baseline_kw` からの `delta_kw` の方向の変化量を、次の上限でクリップする。FCR の応動は、指令値の水準（`baseline_kw + delta_kw`）を中心に重なる。`delta_kw` と逆の方向には FCR だけが応動し、応動量は、指令値の水準から `fcr_response_kw` までとする。
 >
@@ -798,7 +818,7 @@ FCR（双方向応動幅）:
 - **指令の期限**: 二次調整力②は到達時刻の 5 分前まで、三次調整力①は 15 分前まで、三次調整力②は対象の 30 分コマの 60 分前までに指令される。
 - **最初の商品ブロック**: 約定した最初の商品ブロックの指令は、二次調整力②は開始後 5 分、三次調整力①は開始後 15 分を到達時刻とする。
 - **連続して約定した場合**: 同一リソースが連続して約定し、後続の商品ブロックが二次調整力②（三次調整力①）の場合、後続の最初の指令はブロック開始時刻を到達時刻とし、開始の 5 分前（15 分前）までに届く。
-- **複数の商品区分で約定している場合**: 同一提供期間に複数の商品区分で約定している場合、どの別冊の第 35 条に従うかは別冊（複合約定）別表３による（二次調整力②と三次調整力①の組み合わせは二次調整力②の方法。二次調整力①を含む組み合わせは、原則として属地エリアの一般送配電事業者と協議した方法）。
+- **複数の商品区分で約定している場合**: 同一提供期間に複数の商品区分で約定している場合、どの別冊の第 35 条に従うかは別冊（複合約定）別表３による（二次調整力②と三次調整力①の組み合わせは二次調整力②の方法。二次調整力①を二次調整力②・三次調整力①・三次調整力②と組み合わせた場合は、属地エリアの一般送配電事業者と協議した方法。一次調整力と二次調整力①だけの組み合わせでは、二次調整力①は二次調整力①の方法。以上は別表３の引用で、三次調整力②（`rr-fit`）は本 API では `compound` の対象外）。
 - **専用線オンライン**: 専用線オンラインの指令方法は、各別冊 第 35 条第 1 項(2) と別表２による。
 
 例（複合商品と二次調整力②を連続して約定した場合。時刻は例示。数値は約定量で、`delta_kw` には TSO の指令値を指定する）:
@@ -832,8 +852,10 @@ FCR（双方向応動幅）:
 | `fcr_response_kw` | 0 より大きい | 999999.9 | kW | `site_capability.fcr_capable: true` のサイト | **FCR 応動可能量**（双方向幅、絶対値）。**`sku: "fcr"` で必須、`sku: "compound"` では複合に FCR を含む場合のみ指定可、それ以外の SKU では指定不可**。**小数第 1 位まで指定可** |
 | `compound_breakdown` | - | - | - | `sku: "compound"` 時のみ（任意）| 複合商品の約定量の内訳（オブジェクト、`fcr_response_kw` / `s-frr` / `frr` / `rr` の 2 つ以上の組み合わせ）。出力の目標はトップレベル `delta_kw` / `fcr_response_kw` で決まり、本フィールドは**全 SKU の ΔkW 約定量の内訳**（指定された場合のみバリデーションを適用、詳細は [§7.4](#74-複合商品-compound) 参照）|
 | `contracted_kw` | -999999.9 | 999999.9（0 を除く）| kW | `s-frr` / `frr` / `rr` / `rr-fit` の指令で `delta_kw` を指定する場合（任意。`site_kw` の指令では不可）| **ΔkW 約定量**（符号で約定の方向を示す。`delta_kw` との符号・大小の関係は検証しない）。**小数第 1 位まで指定可**。省略した場合は `\|delta_kw\|` を約定量とみなす（[§9.4](#バリデーション)）|
-| `baseline_kw` | -999999.9 | 999999.9 | kW | 全 | ベースライン電力（連系点基準、generator では計画発電量を負値で指定）。**小数第 1 位まで指定可**。省略時は 0。consumer 単機サイトと、`components.length ≥ 2` のサイトへの `negawatt-spot` の指令では、指定しても無視し、`/baseline` の登録値を使う |
-| `site_kw` | -999999.9 | 999999.9 | kW | 全（主に `components.length ≥ 2`。単機サイトでは冗長）| サイトレベル目標電力（連系点絶対値）。`delta_kw` の代わりに指定（同時指定不可、`sku: "fcr"` / `"compound"` では指定不可）。**小数第 1 位まで指定可** |
+| `baseline_kw` | -999999.9 | 999999.9 | kW | 全 | ベースライン電力（連系点基準、generator では計画発電量を負値で指定）。**小数第 1 位まで指定可**。省略時は 0。consumer 単機サイトへの指令（SKU を問わない）と、`components.length ≥ 2` のサイトへの `negawatt-spot` の指令では、指定しても無視し、`/baseline` の登録値を使う |
+| `site_kw` | -999999.9 | 999999.9 | kW | 全（主に `components.length ≥ 2`。単機サイトでは `delta_kw` の指令と同じ意味になる）| サイトレベル目標電力（連系点絶対値）。`delta_kw` の代わりに指定（同時指定不可、`sku: "fcr"` / `"compound"` では指定不可）。**小数第 1 位まで指定可** |
+
+> **約定量を省略した暫定スケジュール**: 暫定スケジュール（`delta_kw: 0.0`）で約定量（`contracted_kw` / `compound_breakdown`）を省略すると、約定量は 0（FCR を含む `compound` は `fcr_response_kw`）とみなされ、EMS は指令型の商品の分の容量を維持しない。容量を維持させる場合は約定量を指定する（[§9.4](#バリデーション) / [§7.4](#74-複合商品-compound)）。
 
 ### 8.2 スケジュール登録パラメータ（未来時刻）
 
@@ -844,7 +866,7 @@ FCR（双方向応動幅）:
 
 範囲外の時刻、または秒以下が 0 でない時刻（例: `2025-06-13T15:22:30Z`）は 400 `invalid_parameter` となる。
 
-VPP API から配信されるスケジュールには、`start_time` の下限（現在時刻+1分）を適用しない。配信時点で `start_time` を過ぎている場合は、配信時点を分単位に切り上げた時刻から `end_time` までを登録する（残りが 1 分未満の場合は登録しない。[vpp-api-v1.md §6](vpp-api-v1.md#6-有効電力制御-controlactive_power)）。VPP API から配信される取り消し（DELETE）にも、取り消しの時刻の下限（受付時刻+1分）を適用しない（[§9.5.3](#953-スケジュール削除-delete-controlactive_powerschedulesschedule_idschedule_id)）。
+VPP API から配信されるスケジュールには、`start_time` の下限（現在時刻+1分）を適用しない。配信時点で `start_time` を過ぎている場合は、配信時点を分単位に切り上げた時刻（配信時点が分の境界ちょうどの場合は、その翌分）から `end_time` までを登録する（残りが 1 分未満の場合は登録しない。[vpp-api-v1.md §6](vpp-api-v1.md#6-有効電力制御-controlactive_power)）。VPP API から配信される取り消し（DELETE）にも、取り消しの時刻の下限（受付時刻+1分）を適用しない（[§9.5.3](#953-スケジュール削除-delete-controlactive_powerschedulesschedule_idschedule_id)）。
 
 ### 8.3 履歴取得パラメータ（過去時刻）
 
@@ -933,14 +955,14 @@ VPP API から配信されるスケジュールには、`start_time` の下限�
 
 #### 8.7.1 助成制度・連系区分関連（generator component に出現）
 
-> 「出現条件」は EMS運用台帳側の判定で確定する区分。
+> 「出現条件」は EMS運用台帳側の判定で確定する区分。`components.length ≥ 2` のサイトでは、`imbalance_kwh` を除き、`components[]` 内 generator component に格納する（サイトレベルには返さない。`imbalance_kwh` はサイトレベルにも返す。[§9.8](#98-電力量履歴-measurementsenergy)）。
 
 | パラメータ | 範囲 | 単位 | 出現条件 | 備考 |
 |-----------|------|------|------|------|
 | `fit_export_kwh` | 0以上 | kWh | FIT 区分の generator | FIT 対象として系統に直接送電（battery 併設不可、generator→連系点のみ）|
 | `fip_export_kwh` | 0以上 | kWh | FIP 区分の generator | FIP 対象として generator から連系点に直接送電（battery 経由は別計上）|
 | `non_subsidized_export_kwh` | 0以上 | kWh | non_subsidized 区分の generator | 助成なしで系統に直接送電 |
-| `imbalance_kwh` | 任意 | kWh | `site_capability.balancing_responsible: true` のサイト | 計画値同時同量インバランス（FIP / non_subsidized）|
+| `imbalance_kwh` | 任意 | kWh | `site_capability.balancing_responsible: true` のサイト | 計画値同時同量インバランス（FIP の電源と、計画値同時同量の責任を負う non_subsidized の電源。non_subsidized は契約による）|
 | `curtailed_kwh` | 0以上 | kWh | generator component を含むサイト | 出力制御により抑制された発電電力量の合計 |
 | `fit_curtailed_kwh` | 0以上 | kWh | FIT 区分の generator | FIT 制度に基づく抑制量 |
 | `non_firm_curtailed_kwh` | 0以上 | kWh | `site_capability.non_firm_connection: true` のサイト | ノンファーム連系による系統混雑時の抑制量 |
@@ -966,7 +988,7 @@ VPP API から配信されるスケジュールには、`start_time` の下限�
 | パラメータ | 範囲 | 単位 | 適用 | 備考 |
 |-----------|------|------|------|------|
 | `dr_delivered_kwh` | 0以上 | kWh | consumer component を含むサイト（サイトレベル）| DR 履行量。UTC の 30 分コマごとに max(0, `/baseline` の登録値 × そのコマの中で DR 指示を実行した時間 − その時間の連系点の受電量) を計算し、その合計を返す（DR 発動時間帯のみ集計。同じコマの中の DR 指示の時間は、`schedule_id` が分かれていても合計して 1 回計算する。打ち切った DR は短縮後の `end_time` まで。計測欠損とサイトの `status: 9` の時間帯、`/baseline` が未登録のスロットは集計から除く。consumer 単機サイトへの FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`）は含めない。[§9.6.5](#965-dr-履行評価への接続)）|
-| `dr_dispatched_count` | 0以上 | - | consumer component を含むサイト（レスポンスのトップレベルだけ。`data[]` に含めない）| 期間内 DR 発動回数（取得期間内に実行した時間がある DR の数。切れ目なく続く DR 指示は、`schedule_id` が分かれていても 1 回。間に DR 指示でない時間があれば別の回。サイトの `status: 9` の時間、consumer 単機サイトの FCR だけの指令の時間、`components.length ≥ 2` のサイトの `negawatt-spot` 以外の SKU の指令で consumer component の `dr_active` が 0 の時間も、切れ目になる。打ち切った DR も 1 回。開始前に取り消した DR、`delta_kw: 0.0` の指令、サイトの `status: 9` で実行されなかった DR、consumer 単機サイトへの FCR の指令は数えない。[§9.6.5](#965-dr-履行評価への接続)）|
+| `dr_dispatched_count` | 0以上 | - | consumer component を含むサイト（レスポンスのトップレベルだけ。`data[]` に含めない）| 期間内 DR 発動回数（取得期間内に実行した時間がある DR の数。切れ目なく続く DR 指示は、`schedule_id` が分かれていても 1 回。間に DR 指示でない時間があれば別の回。サイトの `status: 9` の時間、consumer 単機サイトの FCR だけの指令の時間、`components.length ≥ 2` のサイトの `negawatt-spot` 以外の SKU の指令で consumer component の `dr_active` が 0 の時間、`components.length ≥ 2` のサイトの `negawatt-spot` で全 component が `skipped_incompatible` の時間も、切れ目になる。これらの切れ目は回数の数え方で、クールダウンの判定（[§9.4](#dr-指示の追加バリデーション)）には使わない。打ち切った DR も 1 回。開始前に取り消した DR、`delta_kw: 0.0` の指令、サイトの `status: 9` で実行されなかった DR、consumer 単機サイトへの FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`）は数えない。[§9.6.5](#965-dr-履行評価への接続)）|
 | `dr_total_dispatched_minutes` | 0以上 | 分 | consumer component を含むサイト（レスポンスのトップレベルだけ。`data[]` に含めない）| 期間内 DR 発動の合計時間（DR 指示を実行した時間を秒で合計し、60 で割って小数点以下を切り捨てる。打ち切った DR は実行した時間。サイトの `status: 9` で実行されなかった時間は含めず、計測欠損と `/baseline` が未登録の時間は含める。consumer 単機サイトへの FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`）は含めない。[§9.6.5](#965-dr-履行評価への接続)）|
 
 ### 8.8 Enum 値定義
@@ -990,12 +1012,12 @@ VPP API から配信されるスケジュールには、`start_time` の下限�
 | `thermal` | 火力発電（LNG・石炭・石油等）| ディスパッチ可能、調整力主力 |
 | `pumped_storage` | 揚水発電 | 発電/ポンプ運転両方向、調整力主力 |
 | `biomass` | バイオマス発電 | ディスパッチ可能（燃料制約あり）|
-| `hydro` | 小水力発電 | 流れ込み式は変動電源、調整可能型もあり |
+| `hydro` | 水力発電 | 流れ込み式は変動電源、調整可能型もあり |
 | `pv` | 太陽光発電 | 変動電源（出力制御のみ）|
 | `wind` | 風力発電 | 変動電源（出力制御のみ）|
 | `other` | その他 | - |
 
-> **ディスパッチ可能 vs 変動電源**: 火力・揚水・バイオマス・調整可能型水力は能動的な出力調整が可能で、需給調整市場（`fcr` / `s-frr` / `frr` / `rr`）に参入できる。PV・風力等の変動電源は出力制御（curtailment）のみで、需給調整市場の調整力提供には原則不向き（[§7.3 SKU × generator_kind 対応表](#73-sku--generator_kind-対応表) 参照）。
+> **ディスパッチ可能 vs 変動電源**: 火力・揚水・バイオマス・調整可能型水力は能動的な出力調整が可能で、需給調整市場（`fcr` / `s-frr` / `frr` / `rr` / `rr-fit`）に参入できる。PV・風力等の変動電源は出力制御（curtailment）のみで、需給調整市場の調整力提供には原則不向き（[§7.3 SKU × generator_kind 対応表](#73-sku--generator_kind-対応表) 参照）。
 
 #### `dispatch_status`（指令結果）
 
@@ -1080,22 +1102,22 @@ Authorization: Bearer {refresh_token}
 
 #### レスポンス（200 OK）項目
 
-| 項目 | 型 | 説明 |
-|------|------|------|
-| `access_token` | string | 以降の API 呼び出しで使用する JWT |
-| `token_type` | string | `Bearer`（固定）|
-| `expires_in` | integer | 有効期間（秒）= 2,592,000 秒（30 日）|
-| `expires_at` | string | 有効期限（ISO 8601）|
+| 項目 | 型 | 必須 | 説明 |
+|------|------|:----:|------|
+| `access_token` | string | ○ | 以降の API 呼び出しで使用する JWT |
+| `token_type` | string | ○ | `Bearer`（固定）|
+| `expires_in` | integer | ○ | 有効期間（秒）= 2,592,000 秒（30 日）|
+| `expires_at` | string | 任意 | 有効期限（ISO 8601）。省略されることがある |
 
 #### エラー
 
-| コード | 説明 | 対処 |
-|--------|------|------|
-| **401** | 認証失敗（Refresh Token 不正）| Refresh Token 確認・再発行依頼 |
-| **403** | アクセス権限不足 | EMS ID へのアクセス権を EMS運用担当に確認 |
-| **498** | Refresh Token 期限切れ／無効化（`error_type` は `token_expired`）| EMS運用担当に再発行依頼 |
-| **429** | レートリミット超過（Refresh Token 単位で 1 時間 1000 回。[§5.2](#52-レートリミット)）| `Retry-After` の時間を待って再試行 |
-| **503** | サービス利用不可（システム異常。[§11](#11-エラーコード体系)）| 時間をおいて再試行 |
+| コード | `error_type` | 説明 | 対処 |
+|--------|------|------|------|
+| **401** | `authentication_error` | 認証失敗（Refresh Token 不正）| Refresh Token 確認・再発行依頼 |
+| **403** | `permission_denied` | アクセス権限不足。Refresh Token そのものは有効（期限内で、無効化もされていない）だが、契約・利用権限が停止中（トークンの再発行では解消しない）| EMS運用担当に確認 |
+| **498** | `token_expired` | Refresh Token 期限切れ／無効化（トークンそのものが使えない。403 と違い、再発行で解消する）| EMS運用担当に再発行依頼 |
+| **429** | `rate_limit_exceeded` | レートリミット超過（Refresh Token 単位で 1 時間 1000 回。[§5.2](#52-レートリミット)）| `Retry-After` の時間を待って再試行 |
+| **503** | —（503 の `error_type` は定義していない）| サービス利用不可（システム異常。[§11](#11-エラーコード体系)）| 時間をおいて再試行 |
 
 `/auth/refresh` のエラーレスポンスには `ems_id` が付きません（EMS ID をパスに持たない API のため）。
 
@@ -1109,10 +1131,11 @@ Authorization: Bearer {refresh_token}
 
 | エンドポイント | 用途 | レスポンスフィールド |
 |---|---|---|
-| **`GET /status`**（概要）| **一覧監視・ダッシュボード**用途、最小フィールドで高速取得 | 識別、状態、現在電力 / baseline / delta / dispatched_delta、能力可用量、警告フラグ、出力制御上限 |
+| **`GET /status`**（概要）| **一覧監視・ダッシュボード**用途、最小フィールドで高速取得 | 識別、状態、`fcr_active` / `dr_active`、現在電力 / baseline / delta / dispatched_delta、能力可用量、警告フラグ、出力制御上限 |
 | **`GET /status/details`**（詳細）| **個別ドリルダウン分析**用途、運用状態の全フィールド | 概要 + active_sku / last_dispatch_status / fcr_response_kw / SOC / DR 履行量 / 出力制御理由 / 日射強度 / components |
 
 > 既存クライアントは `/status/details` を呼ぶことで運用状態の全情報を取得可能。`/status` は v2.0 で**概要レベルに絞り込まれた**（破壊的変更）。詳細フィールドが必要な場合は `/status/details` を呼ぶこと。
+>
 > **静的仕様属性（`site_capability` / `site_constraints` / `components[]` の各仕様フィールド：`voltage_class` / `measurement_point` / `site_*_max_kw` / `fcr_capable` / `dr_capable` / `contract_kw` / `generator_kind` 等）は `/status` `/status/details` の双方で返却しない**（[§9.3 `/specifications`](#93-仕様情報-specifications) で取得）。クライアントは EMS 登録時に `/specifications` で静的属性を取得・キャッシュし、`/status` の解釈に利用する設計。
 
 > **以下の項目表における「適用」列の解釈**: 当該フィールドが返却されるサイト構成を示す:
@@ -1174,7 +1197,7 @@ GET /status/details
 
 | 観点 | `/status` 概要 | `/status/details` 詳細 |
 |---|---|---|
-| 構造 | **フラット**（top-level に直接フィールド）| **意味グループ別の階層**（5 ブロックに分割）|
+| 構造 | **フラット**（top-level に直接フィールド）| **意味グループ別の階層**（トップレベルの項目と 5 ブロック。うち 2 ブロックは将来枠）|
 | 返却フィールド数 | 最小限（一覧監視用）| 全フィールド（精算・履行評価用）|
 | `components[]` 配列 | 返却しない | 返却する（component 個別状態、`components.length ≥ 2` のサイトで必須）|
 | 用途 | ダッシュボード・一覧監視 | 個別リソースの精密分析 |
@@ -1226,7 +1249,7 @@ GET /status/details
 | `capacity` | エネルギー量・電力可用量 | component_type 別のフィールド有無を 1 ブロックで吸収（battery: 4 フィールド全て、generator: 送電可能のみ、consumer: 受電可能のみ等）|
 | `resource_state` | component_type 固有の状態 + `components[]`（`components.length ≥ 2` のとき）| 種別ごとの分岐を 1 ブロックに集約、複数 component のサイトは同じ構造で再帰 |
 
-> **将来枠の扱い**: `reactive_power` / `tso_dispatch_detail` ブロックは現行版では **キー自体が存在しない**（`null` ではなく**ブロック非存在**）。`/specifications` の `reactive_power_capable: true` / `tso_dispatch_capable: true` のリソースで実装完了後に返却対象となる。
+> **将来枠の扱い**: `reactive_power` / `tso_dispatch_detail` ブロックは現行版では **キー自体が存在しない**（`null` ではなく**ブロック非存在**）。`/specifications` の `site_capability.reactive_power_capable: true` / `site_capability.tso_dispatch_capable: true`（どちらも将来追加予定の能力フラグ）のリソースで実装完了後に返却対象となる。
 
 > **静的属性は `/specifications` で取得**: `site_capability` / `site_constraints` / `components[]` 個別仕様（`voltage_class` / `measurement_point` / `site_*_max_kw` / `fcr_capable` / `dr_capable` / `contract_kw` / `generator_kind` 等）の**変更されない仕様情報**は `/status` `/status/details` では返却しない（[§9.3 `/specifications`](#93-仕様情報-specifications) 参照）。状態 API は運用状態（active 系・量的フィールド・実行期間中のスケジュールの指令結果）のみに集中する設計。
 
@@ -1256,6 +1279,8 @@ GET /status/details
 | `fcr_response_kw` | number\|null | kW | 全 | 現在約定中の FCR 応動可能量（双方向幅、絶対値）。FCR を含む指令（`sku: "fcr"`、または FCR を含む `compound`）の実行中に非null（`status: 9` の間は `null`）。FCR の実行中かどうかは 0 より大きいかで判定する。`components.length ≥ 2` のサイトはサイト合計値 |
 | `output_control_limit` | integer\|null | % | battery または generator component を含むサイト | 有効電力出力制御上限（0〜100）。consumer 単機サイトは `null` |
 | `output_control_reason` | string\|null | - | generator component を含むサイト | 出力制御の理由（[§8.8](#88-enum-値定義) 参照）|
+
+サイトレベルの `active_power` ブロックは常に返し、`baseline_kw` / `fcr_active` を必ず含む（OpenAPI YAML の `required`。`/status` と同じ）。`components[]` 各要素の `active_power` は、該当する項目だけを返す。
 
 ##### ③ `reactive_power` ブロック（無効電力、kvar 系、**将来追加・現行版では未実装**）
 
@@ -1291,7 +1316,7 @@ GET /status/details
 |--------|------|------|------|
 | `output_control_limit_kvar` | integer\|null | % | 無効電力出力制御上限（0〜100）|
 
-> **本ブロック全体は現行版では未返却**。`/specifications` の `reactive_power_capable: true`（将来追加予定の能力フラグ）に該当するリソースのみ実装後に返却される想定。`reactive_power_capable: false` のリソースは実装後も `reactive_power` ブロック自体を返却しない（`null` ではなく**ブロック非存在**）。
+> **本ブロック全体は現行版では未返却**。`/specifications` の `site_capability.reactive_power_capable: true`（将来追加予定の能力フラグ）に該当するリソースのみ実装後に返却される想定。`site_capability.reactive_power_capable: false` のリソースは実装後も `reactive_power` ブロック自体を返却しない（`null` ではなく**ブロック非存在**）。
 
 ##### ④ `tso_dispatch_detail` ブロック（出力制御以外の TSO 指令、**将来追加・現行版では未実装**）
 
@@ -1349,7 +1374,7 @@ tso_dispatch_detail: {
 > - 市場応札（`active_sku: "fcr"` 等）と TSO 個別指令は**独立に並行して走る**ことがある。例: 火力発電所が FCR 応動中に TSO から電圧維持指令も同時受信
 > - **出力制御 (curtailment)** は `active_power.output_control_limit` / `output_control_reason`（kW 系）と `reactive_power.output_control_limit_kvar`（kvar 系）で表現し、**`tso_dispatch_detail` には含めない**（出力制御は API スコープ内で扱う curtailment ロジック、TSO 指令詳細は curtailment 以外の系統サポート系指令）
 
-> **本ブロック全体は現行版では未返却**。`/specifications` の `tso_dispatch_capable: true`（将来追加予定の能力フラグ）に該当するリソース（特高連系 generator や複数 component サイト等）のみ実装後に返却される想定。
+> **本ブロック全体は現行版では未返却**。`/specifications` の `site_capability.tso_dispatch_capable: true`（将来追加予定の能力フラグ）に該当するリソース（特高 / 高圧連系の発電所）のみ実装後に返却される想定。
 
 ##### ⑤ `capacity` ブロック（容量・可用量）
 
@@ -1366,7 +1391,7 @@ tso_dispatch_detail: {
 
 | 項目名 | 型 | 単位 | 適用 | 説明 |
 |--------|------|------|------|------|
-| `soc` | number\|null | % | battery component を含むサイト（サイトレベル）| 現在の SOC（`components.length ≥ 2` のサイトでは `components[]` の battery component 内）|
+| `soc` | number\|null | % | battery component を含むサイト（サイトレベル）| 現在の SOC。battery 単機サイトではサイトレベルに返す。`components.length ≥ 2` のサイトでは、サイトレベルには返さず（キーを省略）、`components[]` の battery component 内に返す |
 | `irradiance_w_m2` | number\|null | W/m² | generator (kind=pv) component を含むサイト | 日射強度（日射計を備えるサイトのみ非null）|
 | `dr_active` | integer\|null | - | consumer component を含むサイト | DR 削減モード実行中フラグ |
 | `dr_target_reduction_kw` | number\|null | kW | consumer component を含むサイト | DR 指令削減量（非応動時 `null`。`components.length ≥ 2` のサイトでは consumer component の分のみで、battery の放電分を含まない）|
@@ -1441,7 +1466,7 @@ tso_dispatch_detail: {
     "apparent_power_kva": 103300.0,
     "baseline_kvar": -20000.0,
     "delta_kvar": -5000.0,
-    "dispatched_delta_kvar": -5000.0,
+    "dispatched_delta_kvar": null,
     "voltage_control_active": 1,
     "voltage_response_kvar": 30000.0,
     "output_control_limit_kvar": 100
@@ -1477,7 +1502,7 @@ tso_dispatch_detail: {
 
 > **市場応動（FCR）と TSO 指令（電圧維持・運転継続）が並行して走るケース**: 火力発電所が FCR 応動中に TSO から電圧維持・並列継続の両指令を受信。`active_sku: "fcr"` と `tso_dispatch_detail.voltage_dispatch.mode: "V"` / `sync_dispatch.state: "must_run"` が同時保持される。市場応動と TSO 指令は独立カテゴリとして並行管理される設計。
 
-> **`reactive_power` / `tso_dispatch_detail` ブロックの返却条件**: 現行版では両ブロックとも返却されない。`/specifications.reactive_power_capable: true` または `tso_dispatch_capable: true` のリソースのみ、実装完了後に返却対象となる（将来追加対象リソースでは**ブロック自体が存在しない** = `null` ではなくキー非存在）。
+> **`reactive_power` / `tso_dispatch_detail` ブロックの返却条件**: 現行版では両ブロックとも返却されない。`/specifications` の `site_capability.reactive_power_capable`（`reactive_power` ブロック）/ `site_capability.tso_dispatch_capable`（`tso_dispatch_detail` ブロック）のうち、それぞれ対応するフラグが true のリソースで、実装完了後に返却対象となる（対象外のリソースでは**ブロック自体が存在しない** = `null` ではなくキー非存在）。
 
 #### status 判定ルール（共通）
 
@@ -1488,7 +1513,7 @@ tso_dispatch_detail: {
 
 計測値の鮮度は `status` に反映しません。PCS が稼働中で通信も正常なら、計測値の更新だけが止まっている場合（計測欠損）も `status` は 0 のままです（`has_warning` は 1 になります。[§9.2.1](#921-status-概要)）。クライアント側で `measure_timestamp` と現在時刻の差分から計測値の鮮度を判定してください。
 
-> **`components.length ≥ 2` のサイト**: 個別 component の鮮度を区別したい場合は、各 component の `status: 9` または `current_kw: null` で判定（計測値そのものはサイトレベルの `measure_timestamp` のみ返却）。各 component の静的仕様属性は `/specifications.components[]` で取得。
+> **`components.length ≥ 2` のサイト**: 個別 component の鮮度を区別したい場合は、各 component の `status: 9` または `current_kw: null` で判定（計測時刻はサイトレベルの `measure_timestamp` のみ返却）。各 component の静的仕様属性は `/specifications.components[]` で取得。
 
 #### 状態異常時の挙動
 
@@ -1499,7 +1524,7 @@ tso_dispatch_detail: {
 | 通信断（30 秒以上）| `status: 9`、`current_kw: null`、HTTP 200 |
 | `components.length ≥ 2` のサイトで一部 component のみ異常 | サイトレベル `status: 0`、該当 component のみ `status: 9` または `current_kw: null` |
 | 未プロビジョン EMS ID | HTTP **404 Not Found** |
-| 認証失敗 | HTTP **401 / 403 / 498** |
+| 認証・権限のエラー | HTTP **401 / 403 / 498** |
 
 サンプル: [付録 B.2](ems-openapi-v2-samples.md#b2-status-statusdetails)
 
@@ -1586,7 +1611,7 @@ GET /specifications
 | `dr_capable` | boolean | サイトレベル DR 応動可否（consumer component を含みその `dr_capable: true` の場合 `true`）|
 | `reverse_flow_allowed` | boolean | 逆潮流可否（`site_export_max_kw > 0` で `true`）|
 | `marketable` | `array<string>` | 市場応札適格 SKU の配列（応札可能な SKU のみを含む。下記参照）|
-| `balancing_responsible` | boolean | 計画値同時同量責任の有無（FIP / non_subsidized generator を含むサイトで `true`、EMS運用担当が登録時に判定）|
+| `balancing_responsible` | boolean | 計画値同時同量責任の有無（FIP の電源と、計画値同時同量の責任を負う non_subsidized の電源で `true`。non_subsidized は契約による。EMS運用担当が登録時に判定）|
 | `non_firm_connection` | boolean | ノンファーム連系（抑制補償なし）か（generator のノンファーム契約サイトで `true`、登録時に判定）|
 
 > **将来追加予定の能力フラグ**: `reactive_power_capable`（無効電力応動可否、OCCTO 系統連系規程 12.07 準拠）・`tso_dispatch_capable`（TSO 個別指令受信可否、特高 / 高圧連系の発電所）。これらは現行版では未定義で、対応リソースが現れた時点で `site_capability` に追加し、`/status/details` の `reactive_power` / `tso_dispatch_detail` ブロック返却条件として使用する。
@@ -1619,6 +1644,8 @@ GET /specifications
 | `measurement_point` | string | - | 計測点（`grid` = 受電点 / `device` = 機器点）。デフォルト `grid`（[§3.6](#36-計測点受電点--機器点) 参照）|
 | `site_import_max_kw` | number | kW | 連系点最大受電電力 |
 | `site_export_max_kw` | number | kW | 連系点最大送電電力（`0` で逆潮流不可）|
+
+`site_capability` の 6 項目と `site_constraints` の 4 項目は全サイトで、`components[]` の `component_id` / `component_type` / `fcr_capable` は全 component で必ず返す（OpenAPI YAML の `required`）。
 
 #### `components[]` 配列要素（component 個別仕様）
 
@@ -1674,15 +1701,15 @@ POST /control/active_power
 | `type` | string | ○ | 全 | `schedule`（固定）|
 | `start_time` | string | ○ | 全 | ISO 8601、現在時刻+1分〜+90日（1 分単位）。VPP API から配信されるスケジュールは下限の例外（[§8.2](#82-スケジュール登録パラメータ未来時刻)）|
 | `end_time` | string | ○ | 全 | ISO 8601、start_time+1分〜+24時間（1 分単位）|
-| `baseline_kw` | number | 任意 | 全 | ベースライン電力（generator では計画発電量を負値で指定。consumer 単機サイトと、`components.length ≥ 2` のサイトへの `negawatt-spot` の指令では、指定しても無視し、各 30 分スロットの `/baseline` 登録値を使う）|
-| `sku` | string\|null | 任意 | 全 | 市場応札 SKU。**市場応動時は対応する SKU を指定**（FCR なら `"fcr"`、JEPX なら `"jepx-da"` 等）、**非市場運用指令時は `null` または省略**（[§7.2](#72-sku-フィールドの命名規則) / [§10.7](#107-非市場応札の運用指令sku-null) 参照）|
-| `delta_kw` | number | **FCR 以外で必須（`site_kw` 指定時を除く）、FCR では指定不可** | 全 | **指令値** = 連系点基準の単方向Δ電力（DR 削減は負値、発電抑制は正値、battery 充電は正値・放電は負値）。需給調整市場の SKU では TSO の指令値で、原則として ΔkW 約定量が上限（[§10.5](#105-二次三次調整力s-frr--frr--rr--rr-fit)）。`sku: "compound"` 時は FCR 以外の商品（`s-frr` / `frr` / `rr`）に対する指令値で、原則としてその ΔkW 約定量の最大値が上限（[§7.4](#74-複合商品-compound)）|
+| `baseline_kw` | number | 任意 | 全 | ベースライン電力（generator では計画発電量を負値で指定。consumer 単機サイトへの指令（SKU を問わない）と、`components.length ≥ 2` のサイトへの `negawatt-spot` の指令では、指定しても無視し、各 30 分スロットの `/baseline` 登録値を使う）|
+| `sku` | string\|null | 任意 | 全 | 市場応札 SKU。**市場応動時は対応する SKU を指定**（FCR なら `"fcr"`、JEPX なら `"jepx-da"` 等）、**非市場運用指令時は `null` または省略**（`null` は未指定と同じ扱い。[§7.2](#72-sku-フィールドの命名規則) / [§10.7](#107-非市場応札の運用指令sku-null) 参照）|
+| `delta_kw` | number | **FCR 以外で必須（`site_kw` 指定時を除く）、FCR では指定不可** | 全 | **指令値** = 連系点基準の単方向Δ電力（DR 削減は負値、発電抑制は正値、battery 充電は正値・放電は負値）。需給調整市場の SKU では TSO の指令値で、原則として ΔkW 約定量が上限（[§10.5](#105-二次三次調整力s-frr--frr--rr--rr-fit)）。`sku: "compound"` 時は FCR 以外の商品（`s-frr` / `frr` / `rr`）に対する指令値で、原則としてその ΔkW 約定量の最大値が上限（[§7.4](#74-複合商品-compound)）。`s-frr` の分は、LFC 信号を設備が専用線で TSO から直接受ける構成では含まれず（この場合、`sku: "s-frr"` の指令と、FCR 以外の商品が `s-frr` だけの `compound` の指令では、`delta_kw` は通常 0.0 のままになる）、アグリゲーターが `s-frr` の分を含む指令値を渡す場合は含める（[§7](#7-市場応札-sku-一覧) の注記）|
 | `fcr_response_kw` | number | `sku: "fcr"` で必須 / `sku: "compound"` かつ FCR を含む場合に指定 / それ以外は指定不可 | `site_capability.fcr_capable: true` のサイト | **FCR 応動可能量**（双方向幅、0 より大きい値）。compound に含まれる場合もこのフィールドで FCR 部分を表現 |
-| `compound_breakdown` | object | **任意**（`sku: "compound"` 時のみ、`sku != "compound"` では指定不可。`null` は未指定と同じ扱い）| 全 | 複合商品の ΔkW 約定量の内訳（[§7.4](#74-複合商品-compound) 参照）。出力の目標はトップレベル `delta_kw` / `fcr_response_kw` で決まり、本フィールドは維持する容量とクリップの上限の算出に使う。例: `{ "fcr_response_kw": 5000, "s-frr": -8000, "frr": -10000, "rr": -15000 }`。`fcr_response_kw` を含む場合はトップレベル `fcr_response_kw` と一致、`s-frr` / `frr` / `rr` は 0 以外で互いに同符号（`delta_kw` の符号とは独立）。`\|delta_kw\|` との大小は検証しない |
+| `compound_breakdown` | object | **任意**（`sku: "compound"` 時のみ、`sku != "compound"` では指定不可。`null` は未指定と同じ扱い）| 全 | 複合商品の ΔkW 約定量の内訳（[§7.4](#74-複合商品-compound) 参照）。出力の目標はトップレベル `delta_kw` / `fcr_response_kw` で決まり、本フィールドは維持する容量とクリップの上限の算出に使う。例: `{ "fcr_response_kw": 5000.0, "s-frr": -8000.0, "frr": -10000.0, "rr": -15000.0 }`。キーは 2 つ以上で、一次と FCR 以外の 1 商品だけの複合で内訳を渡す場合は、`fcr_response_kw` キーも含める（含めないとキー数が 1 になり、400 `compound_breakdown_invalid_key`）。`fcr_response_kw` を含む場合はトップレベル `fcr_response_kw` と一致、`s-frr` / `frr` / `rr` は 0 以外で互いに同符号（`delta_kw` の符号とは独立）。`\|delta_kw\|` との大小は検証しない |
 | `contracted_kw` | number | **任意**（`sku` が `s-frr` / `frr` / `rr` / `rr-fit` で `delta_kw` を指定する場合のみ。それ以外では指定不可。`null` は未指定と同じ扱い）| 全 | **ΔkW 約定量**（連系点基準の単方向Δ電力）。0 以外で、符号で約定の方向を示す（`delta_kw` の符号とは独立で、約定の向きと逆向きの指令にも指定できる）。`\|delta_kw\|` との大小は検証しない（約定量の範囲を上回る指令にも指定できる）。指定した場合、EMS は期間中 `\|contracted_kw\|` 分の容量を供出可能状態で維持する（容量は `baseline_kw` を起点に数え、指令値で出力している分を含む。[§10.5](#105-二次三次調整力s-frr--frr--rr--rr-fit)）。省略した場合は `\|delta_kw\|` を約定量とみなす（v2.3 までと同じ動作）。`compound` の約定量は `compound_breakdown`（任意）で渡す |
-| `site_kw` | number | 任意（`delta_kw` の代わりに連系点の絶対値で指定する場合）| 全（主に `components.length ≥ 2`。単機サイトでは冗長）| サイトレベル目標電力（連系点絶対値）。`delta_kw` と同時指定不可、`sku: "fcr"` / `"compound"` では指定不可 |
+| `site_kw` | number | 任意（`delta_kw` の代わりに連系点の絶対値で指定する場合）| 全（主に `components.length ≥ 2`。単機サイトでは `delta_kw` の指令と同じ意味になる）| サイトレベル目標電力（連系点絶対値）。`delta_kw` と同時指定不可、`sku: "fcr"` / `"compound"` では指定不可 |
 
-> **`components.length ≥ 2` のサイトの指令（サイトレベル制御）**: 指令はすべてサイト全体（連系点）の目標として扱い、各 component への配分は EMS 内部最適化で行う（配分結果は[下記](#サイトレベル制御の配分結果)）。目標は `delta_kw`（ベースラインからのΔ）、`site_kw`（連系点の絶対値）、FCR では `fcr_response_kw` で指定する。単 component サイトでは通常 `delta_kw` のみで足りる（`site_kw` は指定可能だが冗長）。`baseline_kw` には連系点の基準値（consumer component の需要分を含むサイト全体の値）を指定する。省略すると 0 として逆潮流規制の判定（連系点目標 = `baseline_kw + delta_kw`）と、`site_kw` 指令の `dispatched_delta_kw` の算出を行うため、consumer component を含むサイトでは指定を推奨する（`negawatt-spot` の指令を除き、`/baseline` の登録値はサイトの `baseline_kw` には使わない、[§9.5.2](#952-スケジュール取得-get-controlactive_powerschedules)）。
+> **`components.length ≥ 2` のサイトの指令（サイトレベル制御）**: 指令はすべてサイト全体（連系点）の目標として扱い、各 component への配分は EMS 内部最適化で行う（配分結果は[下記](#サイトレベル制御の配分結果)）。目標は `delta_kw`（ベースラインからのΔ）、`site_kw`（連系点の絶対値）、FCR では `fcr_response_kw` で指定する。単 component サイトでは通常 `delta_kw` のみで足りる（`site_kw` も指定できるが、`delta_kw` の指令と同じ意味になる）。`baseline_kw` には連系点の基準値（consumer component の需要分を含むサイト全体の値）を指定する。省略すると 0 として逆潮流規制の判定（連系点目標 = `baseline_kw + delta_kw`）と、`site_kw` 指令の `dispatched_delta_kw` の算出を行うため、consumer component を含むサイトでは指定を推奨する（`negawatt-spot` の指令を除き、`/baseline` の登録値はサイトの `baseline_kw` には使わない、[§9.5.2](#952-スケジュール取得-get-controlactive_powerschedules)）。
 
 #### 即座指示（`immediate`）の廃止
 
@@ -1724,7 +1751,7 @@ VPP API のメンバーとして登録されている EMS（[vpp-api-v1.md §4](
 | 1 | 認証・権限と、EMS ID の存在（レートリミット超過の 429 と、システム異常の 503 も、ここで返す）| 401 / 498 / 403、404、429、503（[§11](#11-エラーコード体系)）|
 | 2 | VPP に登録中の EMS への直接の指令 | 409 `managed_by_vpp`（[上記](#vpp-に登録中の-ems-への直接の指令)）|
 | 3 | `Idempotency-Key` の形式の検証と照合 | まず形式を検証し、形式に合わない値は 400 `invalid_parameter`（照合の前に返す）。続いて照合し、保存済みの成功（200）のレスポンスがあるキーで内容が同じなら、保存済みのレスポンスを返す（4 以降の判定は行わない）。内容が違えば 409 `idempotency_conflict`。同じキーのリクエストを処理している間は 409 `idempotency_conflict`。保存するのは成功した 200 のレスポンスだけで、保存済みのレスポンスがないキー（それまでのリクエストがエラー（4xx / 5xx）だったキーを含む）は、4 以降をあらためて判定する（[冪等性](#冪等性)）|
-| 4 | パラメータの形式・範囲（`type`、時刻、数値の範囲（±999999.9、小数の桁）、`sku` の値（定義にない文字列）、廃止済みのパラメータ）。専用の error_type がある条件（`fcr_response_kw` ≤ 0、`contracted_kw` = 0、`compound_breakdown` のキー・値）は、ここでは判定せず、6・7 で判定する | 400 `invalid_parameter` |
+| 4 | パラメータの形式・範囲（`type`、時刻、数値の範囲（±999999.9、小数の桁）、`sku` の値（定義にない文字列）、廃止済みのパラメータ）。`compound_breakdown` がオブジェクトでない場合と、`compound_breakdown` の値の型（数値以外）・範囲（±999999.9 を超える）・小数の桁も、キーの種類を問わず、ここで判定する。トップレベルの `fcr_response_kw` も、型の不正と範囲外（±999999.9 の外）は、0 以下の値でもここで判定する。専用の error_type がある条件のうち、`fcr_response_kw` ≤ 0、`contracted_kw` = 0、`compound_breakdown` のキーの種類・数、値の 0・符号、トップレベルとの一致は、ここでは判定せず、6・7 で判定する | 400 `invalid_parameter` |
 | 5 | SKU（`site_capability.marketable` に含まれるか）| 400 `sku_not_marketable` |
 | 6 | 指令項目の組み合わせ | `delta_kw_required` → `delta_kw_not_allowed_for_fcr` → `fcr_response_kw_required` → `fcr_response_kw_not_allowed` → `fcr_response_kw_must_be_positive` → `site_kw` の組み合わせの `invalid_parameter`（いずれも 400）|
 | 7 | 約定量の項目 | `compound_breakdown_not_allowed` → `compound_breakdown_invalid_key` → `compound_breakdown_sign_mismatch` → `compound_breakdown_max_mismatch`、続いて `contracted_kw_not_allowed` → `contracted_kw_must_be_nonzero`（いずれも 400）|
@@ -1757,7 +1784,7 @@ VPP API のメンバーとして登録されている EMS（[vpp-api-v1.md §4](
 | `sku != "compound"` で `compound_breakdown` 指定 | 400 | `compound_breakdown_not_allowed` | 複合商品以外では指定不可 |
 | `compound_breakdown` のキーが `fcr_response_kw` / `s-frr` / `frr` / `rr` 以外を含む（`rr-fit` / `fcr` 等）| 400 | `compound_breakdown_invalid_key` | キーは複合商品対象の前日商品（一次〜三次①）に限定、FCR は `fcr_response_kw` キーで表記 |
 | `compound_breakdown.fcr_response_kw` がトップレベル `fcr_response_kw` と不一致（トップレベルの `fcr_response_kw` が未指定の場合を含む）| 400 | `compound_breakdown_max_mismatch` | 内訳とトップレベルの値の整合性チェック（内訳の値が 0 以下の場合は、`compound_breakdown_sign_mismatch` を先に返す）|
-| `compound_breakdown` のキー数が 2 未満 | 400 | `compound_breakdown_invalid_key` | 複合商品は2商品以上の組み合わせ必須 |
+| `compound_breakdown` のキー数が 2 未満 | 400 | `compound_breakdown_invalid_key` | 複合商品は2商品以上の組み合わせ必須（一次と FCR 以外の 1 商品だけの複合で、内訳に `fcr_response_kw` キーを含めない場合も、キー数が 1 になり該当する）|
 | `compound_breakdown.fcr_response_kw` が 0 以下 | 400 | `compound_breakdown_sign_mismatch` | `fcr_response_kw` は双方向応動幅のため 0 より大きい値 |
 | `compound_breakdown.{s-frr, frr, rr}` の符号が互いに不一致、または値が 0 | 400 | `compound_breakdown_sign_mismatch` | 約定量は 0 以外で、同じ方向（`delta_kw` の符号とは独立）|
 | `sku` が `s-frr` / `frr` / `rr` / `rr-fit` 以外（`fcr` / `compound` / `jepx-da` / `jepx-ttv` / `negawatt-spot` / `null`）で `contracted_kw` 指定、または `site_kw` の指令で `contracted_kw` 指定 | 400 | `contracted_kw_not_allowed` | `contracted_kw` は、`s-frr` / `frr` / `rr` / `rr-fit` の指令で `delta_kw` を指定する場合だけ指定できる（`fcr` は `fcr_response_kw`、`compound` は `compound_breakdown`（任意）で約定量を渡す）|
@@ -1779,16 +1806,16 @@ VPP API のメンバーとして登録されている EMS（[vpp-api-v1.md §4](
 
 > **応動量 0 の指令（`delta_kw: 0.0`）**: `delta_kw` の値が 0.0 であることを理由には、エラーにしない。
 >
-> - **意味**: 期間中は `baseline_kw` を目標に運転し（consumer 単機サイトと `negawatt-spot` は下記「DR の扱い」）、`active_sku` は指令の `sku`、`dispatched_delta_kw` は 0、`last_dispatch_status` は `dispatched` となる（約定中で指令量が 0 の時間帯の登録などに使う）。`sku: null` の場合は待機指令（[§10.7](#107-非市場応札の運用指令sku-null)）。
+> - **意味**: 期間中は `baseline_kw` を目標に運転し（consumer 単機サイトと `negawatt-spot` は下記「DR の扱い」）、`active_sku` は指令の `sku`、`dispatched_delta_kw` は 0.0、`last_dispatch_status` は `dispatched` となる（約定中で指令量が 0 の時間帯の登録などに使う）。`sku: null` の場合は待機指令（[§10.7](#107-非市場応札の運用指令sku-null)）。
 > - **取り消しとの違い**: 指令をなくす場合は、0.0 の指令ではなく DELETE で取り消す（[§9.5.3](#953-スケジュール削除-delete-controlactive_powerschedulesschedule_idschedule_id)）。
-> - **FCR を含む `compound`**: `delta_kw: 0.0` を指定できる。期間中は `baseline_kw ± fcr_response_kw` の範囲で FCR の応動を続ける（`dispatched_delta_kw` は 0）。`compound_breakdown`（約定量の内訳）は、`delta_kw: 0.0` の `compound` でも指定できる。
+> - **FCR を含む `compound`**: `delta_kw: 0.0` を指定できる。期間中は `baseline_kw ± fcr_response_kw` の範囲で FCR の応動を続ける（`dispatched_delta_kw` は 0.0）。`compound_breakdown`（約定量の内訳）は、`delta_kw: 0.0` の `compound` でも指定できる。
 > - **`contracted_kw`**: `delta_kw: 0.0` の指令でも指定できる（約定中で指令量が 0 の時間帯に、約定量を渡す）。
 >   - EMS は期間中 `baseline_kw` を目標に運転し、`|contracted_kw|` 分の容量を供出可能状態で維持する。維持の方法（SOC の確保など）は EMS の実装による。
 >   - 維持できるかは登録時に判定せず、不足しても通知しない。
 >   - `contracted_kw` は POST のレスポンスとスケジュール一覧で返し、`/status`・`/measurements/active_power`・`/serviceplan` では返さない。
 >   - 上書きの POST は、上書きされるスケジュールの `contracted_kw` / `compound_breakdown` を引き継がないので、約定量を維持する場合は上書きのたびに指定する（分割で残った部分は元の値のまま）。
 > - **指定できない場合**: `sku: "fcr"` は `delta_kw` を指定できない（上表）。値が 0.0 であること以外のバリデーション（`sku_not_marketable`、`not_supported` など）は、通常の指令と同じく適用する。
-> - **DR の扱い**: FCR を含む `compound` を除き、DR 指示とはみなさない（下記）。consumer 単機サイトと、`components.length ≥ 2` のサイトの `negawatt-spot` では、各 component に指令を与えない（配分量 0 kW）。consumer component を含むサイトでは、実行中も `dr_active` は 0、`dr_target_reduction_kw` / `dr_actual_reduction_kw` は `null` とする。FCR を含む `compound` は、`delta_kw: 0.0` でも FCR の応動が続く。consumer 単機サイトでは、単独の FCR 指令と同じく DR 指示として扱い（削減量のチェックだけ適用しない）、`fcr_response_kw` を consumer に配分する。この場合の `dr_active` などの値は、単独の FCR 指令と同じとする（[§10.4 の consumer の項](#consumer高速応答-drでの-fcr-応動)）。
+> - **DR の扱い**: FCR を含む `compound` を除き、DR 指示とはみなさない（下記）。consumer 単機サイトへの指令（SKU を問わない）と、`components.length ≥ 2` のサイトへの `negawatt-spot` の指令では、各 component に指令を与えない（配分量 0 kW）。consumer component を含むサイトでは、実行中も `dr_active` は 0、`dr_target_reduction_kw` / `dr_actual_reduction_kw` は `null` とする。FCR を含む `compound` は、`delta_kw: 0.0` でも FCR の応動が続く。consumer 単機サイトでは、単独の FCR 指令と同じく DR 指示として扱い（削減量のチェックだけ適用しない）、`fcr_response_kw` を consumer に配分する。この場合の `dr_active` などの値は、単独の FCR 指令と同じとする（[§10.4 の consumer の項](#consumer高速応答-drでの-fcr-応動)）。
 
 ##### DR 指示の追加バリデーション
 
@@ -1805,10 +1832,10 @@ VPP API のメンバーとして登録されている EMS（[vpp-api-v1.md §4](
 | `\|delta_kw\| < min_dr_reduction_kw` | 400 | `dr_reduction_below_minimum` | 仕様の最小削減量を下回る（DR 指令時、絶対値で評価）|
 | `\|delta_kw\| > max_dr_reduction_kw` | 400 | `dr_reduction_exceeds_maximum` | 仕様の最大削減量を超過（DR 指令時、絶対値で評価）|
 | 指令の継続時間（`end_time - start_time`）< `min_dr_duration_minutes` | 400 | `dr_duration_below_minimum` | 仕様の最小継続時間を下回る |
-| 新しい DR と登録済みの DR スケジュールの間隔（先の DR の `end_time` から後の DR の `start_time` まで）が `min_dr_cooldown_minutes` 未満 | 422 | `dr_cooldown_active` | クールダウン期間中。実行済み・未実行を問わず、登録済みの DR スケジュールと比較する |
+| 新しい DR 指示と既存の DR 指示のスケジュールの間隔（先の DR の `end_time` から後の DR の `start_time` まで）が `min_dr_cooldown_minutes` 未満 | 422 | `dr_cooldown_active` | クールダウン期間中。判定は、スケジュールの時刻だけで行う。実行済み・未実行を問わず、DR 指示のスケジュールと比較する。ただし、新しい DR 指示と切れ目なく続く既存の DR 指示（前の `end_time` と次の `start_time` が同じ時刻）とは、クールダウンの間隔を比較しない。FCR だけの指令（consumer 単機サイトでは DR 指示として扱う）も、DR 指示として連続に含める。[§9.6.5](#965-dr-履行評価への接続) の回数の数え方での切れ目（`status: 9`、FCR だけの指令の時間など）は、クールダウンの判定には使わない。ひと続きの DR の前後にある、切れ目のある DR とだけ比較する。`components.length ≥ 2` のサイトで consumer component への配分条件として扱うクールダウンも、同じ扱いとする |
 | POST 時点で、DR 開始時刻を含む 30 分スロットのベースライン値が `/baseline` 未登録 | 422 | `baseline_not_configured` | `/control/active_power` の POST より前に、アグリゲーターが `/baseline` で 30 分粒度の値を登録する必要あり（[§9.6](#96-ベースライン管理-baseline) 参照）|
 
-> **待機指令・上書き・分割の扱い**: 待機指令（`sku: null` かつ `delta_kw: 0.0`）と `delta_kw: 0.0` の指令（FCR を含む `compound` を除く）は DR 指示とみなさず、上表のバリデーション（`dr_reduction_below_minimum` / `dr_duration_below_minimum` / `dr_cooldown_active` / `baseline_not_configured` 等）の対象外とする。FCR を含む `compound` の `delta_kw: 0.0` の指令は DR 指示で、削減量のチェックだけを適用しない。期間が重なる既存スケジュールは SKU を問わず後勝ちルールで上書きされるため（[§9.5.1](#951-スケジュール重複時の動作後勝ちルール)）、今回の POST で上書き・分割・削除される既存スケジュール（分割で残る部分を含む）とはクールダウンの間隔を比較しない。後勝ちルールの分割で生じた DR スケジュールの生存ピースには `dr_duration_below_minimum` を適用しない（最小継続時間は新規登録時のみ判定）。
+> **待機指令・上書き・分割の扱い**: 待機指令（`sku: null` かつ `delta_kw: 0.0`）と `delta_kw: 0.0` の指令（FCR を含む `compound` を除く）は DR 指示とみなさず、上表のバリデーション（`dr_reduction_below_minimum` / `dr_duration_below_minimum` / `dr_cooldown_active` / `baseline_not_configured` 等）の対象外とする。FCR を含む `compound` の `delta_kw: 0.0` の指令は DR 指示で、削減量のチェックだけを適用しない。期間が重なる既存スケジュールは SKU を問わず後勝ちルールで上書きされるため（[§9.5.1](#951-スケジュール重複時の動作後勝ちルール)）、今回の POST で上書き・分割・削除される既存スケジュール（分割で残る部分を含む）とはクールダウンの間隔を比較しない。後勝ちルールの分割で生じた DR 指示のスケジュールの生存ピースには `dr_duration_below_minimum` を適用しない（最小継続時間は新規登録時のみ判定）。
 
 > **2 スロット目以降のベースライン値**: POST 時点で `baseline_not_configured` を判定するのは、DR 開始時刻を含む 30 分スロットだけである。DR 期間の 2 スロット目以降は、実行時点までに `/baseline` で登録する。「実行時点」は、各 30 分スロットの開始時刻（DR の最初のスロットは DR の開始時刻）とする。実行時点で未登録のスロットは欠損として扱い、DR 履行評価（`dr_delivered_kwh`）の対象外とする（そのスロットは、受電量側も含めて集計から除く。[§9.6.5](#965-dr-履行評価への接続)）。未登録のスロットは警告（`has_warning`）にならないため、`GET /baseline` で確認する。
 
@@ -1855,6 +1882,7 @@ FIT 認定の generator component と battery component を同一サイトに登
 > **受電側の上限**: 連系点目標（`site_kw`、または `baseline_kw + delta_kw`）が `site_constraints.site_import_max_kw` を超える指令は、登録時には拒否せず、実行時に `site_import_max_kw` までクリップする。
 
 > **逆潮流可否の判定経路**: クライアントは `/specifications.site_capability.reverse_flow_allowed` を取得・キャッシュして指令前にチェック可能。サーバ側も同じフラグでバリデーションを実施し、不整合があれば 422 でリジェクト。
+>
 > **連系区分の判定**: クライアントは `site_capability.reverse_flow_allowed` の真偽 + `site_capability.marketable` 配列内容のみで需要家連系・送電系応札可否を判定する（components 構成や旧来の resource_type に依存しない）。
 
 #### 指令終了後の挙動
@@ -1888,11 +1916,12 @@ FIT 認定の generator component と battery component を同一サイトに登
 | 保存済みの成功（200）のレスポンスがあるキー＋同一リクエスト本文の再送 | 保存済みのレスポンスを返却（処理は実行されない）|
 | 保存済みの成功（200）のレスポンスがあるキー＋**異なる**リクエスト本文 | **409 Conflict**（`idempotency_conflict`）を返却（リクエスト本文は処理されない）|
 | 同じキーのリクエストを処理している間に届いた、同じキーのリクエスト | **409 Conflict**（`idempotency_conflict`）を返却（リクエスト本文は処理されない）|
+| 保存済みの成功（200）のレスポンスがあるキーの再送で、再送の時点で当該 EMS が VPP に登録中 | 保存済みのレスポンスではなく、**409 Conflict**（`managed_by_vpp`）を返却（[判定順](#判定順) で、VPP 登録の確認（2）がキーの照合（3）より先のため。成功した POST の後に VPP へ登録された場合が該当する）|
 | 24 時間経過後の再送 | 新規リクエストとして処理 |
 
 保存するのは成功した 200 のレスポンスだけで、エラー（4xx / 5xx）のレスポンスは保存しません。エラーだったリクエストを同じ `Idempotency-Key` で再送すると、保存済みのレスポンスを返さず、あらためて判定します（エラーの原因を解消してから、同じキーで再送できます。例: 422 `baseline_not_configured` を受けて `/baseline` を登録した後の再送）。再送が 200 になると、そのレスポンスを保存し、それ以降の同じキーのリクエストは上の表の 2・3 行目の扱いになります。
 
-「同一リクエスト本文」かどうかは、本文を JSON として解釈した値で比較します（キーの順序と空白の違いは、同じ本文とみなします）。数値は値として比較します（`1500` と `1500.0` は同じ値です）。
+「同一リクエスト本文」かどうかは、本文を JSON として解釈した値で比較します（キーの順序と空白の違いは、同じ本文とみなします）。数値は値として比較します（`1500` と `1500.0` は同じ値です）。リクエストの表で「`null` は未指定と同じ扱い」としている項目（`sku` / `compound_breakdown` / `contracted_kw`）は、`null` と省略を同じ内容とみなします。既定値のある項目（`baseline_kw` の省略 = 0）の省略と、既定値の明示（`0.0`）も、同じ内容とみなします。
 
 #### `/control/active_power` のレスポンス項目
 
@@ -1909,7 +1938,7 @@ FIT 認定の generator component と battery component を同一サイトに登
 | `fcr_response_kw` | number\|null | FCR 応動可能量（双方向幅、絶対値）。`sku: "fcr"` の指令と、FCR を含む `compound` の指令で非 null（それ以外は `null`）|
 | `contracted_kw` | number\|null | ΔkW 約定量。リクエストで指定した場合だけ非 null（未指定は `null`）|
 | `compound_breakdown` | object\|null | 複合商品の約定量の内訳。`sku: "compound"` の指令で指定した場合だけ非 null（[§7.4](#74-複合商品-compound)）|
-| `baseline_kw` | number | 指令のベースライン電力。リクエストの `baseline_kw`（省略時は 0）。consumer 単機サイトと、`components.length ≥ 2` のサイトへの `negawatt-spot` の指令では、開始時刻を含む 30 分スロットの `/baseline` 登録値（POST 時点の値。未登録なら 0）|
+| `baseline_kw` | number | 指令のベースライン電力。リクエストの `baseline_kw`（省略時は 0）。consumer 単機サイトへの指令（SKU を問わない）と、`components.length ≥ 2` のサイトへの `negawatt-spot` の指令では、開始時刻を含む 30 分スロットの `/baseline` 登録値（POST 時点の値。未登録なら 0）|
 | `sku` | string\|null | 指令の SKU（市場応札を伴わない運用指令は `null`）|
 | `start_time` / `end_time` | string | 登録したスケジュールの実行時間帯（ISO 8601 UTC）|
 | `affected_schedules` | array | 後勝ちルールによる重複解決の影響を受けたスケジュールの一覧。既存スケジュールと重ならない場合は省略（要素の項目は [§9.5.1](#controlactive_power-レスポンスでの-schedule_id-伝達) の表）|
@@ -2075,7 +2104,7 @@ flowchart TD
 
 ##### `/control/active_power` レスポンスでの schedule_id 伝達
 
-`/control/active_power` のレスポンスには `schedule_id`（プライマリ）と `affected_schedules` 配列を返却する。複数 ID 発番ケース（中間部分重複・前半重複・後半重複）では、`affected_schedules` に**全ての**新規・既存・削除 schedule_id を含める。既存スケジュールと重ならない場合、`affected_schedules` は省略する。
+`/control/active_power` のレスポンスには `schedule_id`（プライマリ）と `affected_schedules` 配列を返却する。複数のスケジュールに影響するケースでは、`affected_schedules` に**全ての**新規・既存・削除 schedule_id を含める。既存スケジュールと重ならない場合、`affected_schedules` は省略する。
 
 | 項目名 | 型 | 説明 |
 |--------|------|------|
@@ -2149,7 +2178,7 @@ flowchart TD
 | `fcr_response_kw` | number\|null | `site_capability.fcr_capable: true` のサイト | FCR 応動可能量（双方向幅、絶対値。0 より大きい値）。`sku: "fcr"` または `sku: "compound"` で FCR を含むときに非null、それ以外は `null` |
 | `compound_breakdown` | object\|null | 全（任意）| 複合商品の約定量の内訳（キー: `fcr_response_kw` / `s-frr` / `frr` / `rr` の組み合わせ）。`sku: "compound"` で `compound_breakdown` を指定した場合のみ非null、それ以外は `null`。詳細は [§7.4](#74-複合商品-compound) 参照 |
 | `contracted_kw` | number\|null | 全 | ΔkW 約定量（登録時に指定した場合のみ非null、それ以外は `null`。[§9.4](#バリデーション)）|
-| `baseline_kw` | number | 全 | 指令のベースライン電力（consumer 単機サイトと、`components.length ≥ 2` のサイトへの `negawatt-spot` の指令では開始時刻を含む 30 分スロットの `/baseline` 登録値（POST 時点の値。未登録なら 0。当日調整で `/baseline` を再登録しても更新されない。実行時と `/status` は各スロットの最新の登録値を使う）、それ以外は本指令の `baseline_kw` 入力値、未指定なら 0）|
+| `baseline_kw` | number | 全 | 指令のベースライン電力（consumer 単機サイトへの指令（SKU を問わない）と、`components.length ≥ 2` のサイトへの `negawatt-spot` の指令では開始時刻を含む 30 分スロットの `/baseline` 登録値（POST 時点の値。未登録なら 0。当日調整で `/baseline` を再登録しても更新されない。実行時と `/status` は各スロットの最新の登録値を使う）、それ以外は本指令の `baseline_kw` 入力値、未指定なら 0）|
 | `sku` | string\|null | 全 | 応札商品 SKU |
 | `created_at` | string | 全 | スケジュール登録時刻（後勝ちルールで ID を継承した場合は上書きの POST 時刻、分割で残った部分は元のスケジュールの値。[§9.5.1](#951-スケジュール重複時の動作後勝ちルール)）|
 | `cancelled_at` | string\|null | 全 | 取り消しの受付時刻。DELETE で `end_time` が短縮された（打ち切られた）スケジュールだけに設定し、それ以外（時間帯指定で後ろの部分が残ったスケジュールを含む）は `null`（[§9.5.3](#953-スケジュール削除-delete-controlactive_powerschedulesschedule_idschedule_id)）|
@@ -2201,15 +2230,15 @@ flowchart TD
 | 未実行（`start_time` ≥ 取り消しの時刻）| スケジュールを削除 | `deleted` | 200 |
 | 実行中・開始直前（`start_time` < 取り消しの時刻 < `end_time`）| **打ち切り**: `end_time` を取り消しの時刻に短縮（`schedule_id` は継承、実行済みの部分は残る）。`cancelled_at` に受付時刻を記録（打ち切り済みのスケジュールを再度打ち切った場合は、最後の取り消しの受付時刻）| `split` | 200 |
 | 取り消してから 24 時間以内の再送（`cancelled_at` が設定済みで `end_time` ≤ 取り消しの時刻のスケジュール、または DELETE で削除した `schedule_id`）| 何もしない（再送として扱う）| - | 200（`affected_schedules` は空配列）|
-| 実行済みのスケジュール（`end_time` ≤ 取り消しの時刻。完了済みのスケジュールと、打ち切りから 24 時間を過ぎた打ち切り済みのスケジュール）| 取り消し不可（履歴として残す）| - | 409 `schedule_not_deletable` |
+| 実行済みのスケジュール（`end_time` ≤ 取り消しの時刻。完了済みのスケジュールと、打ち切りから 24 時間を過ぎた打ち切り済みのスケジュール。実行中で、残りが取り消しの時刻に満たないスケジュールを含む）| 取り消し不可（履歴として残す）| - | 409 `schedule_not_deletable` |
 | 指定 `schedule_id` が存在しない（削除から 24 時間を過ぎたものを含む） | - | - | 404 `schedule_not_found` |
 
 > **VPP に登録中の EMS**: VPP API のメンバーとして登録されている EMS への直接の DELETE は 409 `managed_by_vpp` で拒否する（取り消しは VPP API の DELETE で行う。[§9.4](#vpp-に登録中の-ems-への直接の指令)）。VPP API から配信される取り消しは、次のように扱う。
 >
-> - **届く形**: VPP が決めた取り消しの時刻（VPP API の受付時刻+1分を分単位に切り上げた時刻。[vpp-api-v1.md §7.2](vpp-api-v1.md#72-delete-controlactive_powerschedules削除)）を `start_time` に指定した時間帯指定の DELETE として届く。
+> - **届く形**: VPP が決めた取り消しの時刻を `start_time` に指定した時間帯指定の DELETE として届く。クライアントの DELETE に伴う取り消しでは、VPP API の受付時刻+1分を分単位に切り上げた時刻（[vpp-api-v1.md §7.2](vpp-api-v1.md#72-delete-controlactive_powerschedules削除)）、上書き・実行時の再評価・POST 時の配信失敗に伴う取り消しでは、VPP が決めた時刻である。
 > - **取り消しの時刻**: 本 API の取り消しの時刻（受付時刻+1分）を適用せず、指定された `start_time` から取り消す。
-> - **配信時点で `start_time` を過ぎている場合**: 配信時点を分単位に切り上げた時刻から取り消す。その時刻が `end_time` 以降の場合は、何も取り消さず 200 を返す（`affected_schedules` は空配列）。スケジュール登録の例外（[§8.2](#82-スケジュール登録パラメータ未来時刻)）と同じ考え方である。
-> - **上書きに伴う打ち切り**: VPP API が上書きに伴って配信する打ち切り（[vpp-api-v1.md §6](vpp-api-v1.md#6-有効電力制御-controlactive_power)）も同じ扱いとする。
+> - **配信時点で `start_time` を過ぎている場合**: 配信時点を分単位に切り上げた時刻（配信時点が分の境界ちょうどの場合は、その翌分）から取り消す。その時刻が `end_time` 以降の場合は、何も取り消さず 200 を返す（`affected_schedules` は空配列）。スケジュール登録の例外（[§8.2](#82-スケジュール登録パラメータ未来時刻)）と同じ考え方である。
+> - **上書き・再評価・配信失敗に伴う取り消し**: VPP API が上書き、実行時の再評価、POST 時の配信失敗に伴って配信する取り消し（打ち切りを含む。[vpp-api-v1.md §6](vpp-api-v1.md#6-有効電力制御-controlactive_power)）も同じ扱いとする。
 
 ##### 時間帯指定の動作
 
@@ -2234,15 +2263,15 @@ flowchart TD
 | `affected_schedules` | array | 取り消しの影響を受けた全スケジュールの一覧（`schedule_id` / `action` / `start_time` / `end_time`。形式は [§9.5.1](#controlactive_power-レスポンスでの-schedule_id-伝達) と同じで、`action` は `deleted` / `split` / `created`。`deleted` の時刻は削除前の値、`split` / `created` の時刻は取り消し後の値）|
 | `timestamp` | string | API 応答時刻（ISO 8601 UTC）|
 
-例: 2025-06-20 14:00〜18:00 に実行中のスケジュール `sch_101` を、15:20:30 に `DELETE /control/active_power/schedules?schedule_id=sch_101` で取り消した場合（15:22 で打ち切り）
+例: 2025-06-20 14:00〜18:00 に実行中のスケジュール `sch_401` を、15:20:30 に `DELETE /control/active_power/schedules?schedule_id=sch_401` で取り消した場合（15:22 で打ち切り）
 
 ```json
 {
   "ems_id": "a1b2c3d4e5f6789012345678901234ab",
   "message": "Schedule cancelled successfully",
-  "schedule_id": "sch_101",
+  "schedule_id": "sch_401",
   "affected_schedules": [
-    { "schedule_id": "sch_101", "action": "split", "start_time": "2025-06-20T14:00:00Z", "end_time": "2025-06-20T15:22:00Z" }
+    { "schedule_id": "sch_401", "action": "split", "start_time": "2025-06-20T14:00:00Z", "end_time": "2025-06-20T15:22:00Z" }
   ],
   "timestamp": "2025-06-20T15:20:30Z"
 }
@@ -2252,9 +2281,9 @@ flowchart TD
 
 - 実行中の指令は、`schedule_id` 指定の DELETE で打ち切ります。打ち切ったスケジュールは、短縮後の `end_time` と `cancelled_at`（取り消しの受付時刻）を持つスケジュールとして `GET /control/active_power/schedules` に残ります（[§9.5.2](#952-スケジュール取得-get-controlactive_powerschedules)）。
 - 分割された指令や、複数のスケジュールをまとめて取り消す場合は、時間帯指定の DELETE を使います（後勝ちで分割済みの指令を取り消す例は [付録 B.5.7](ems-openapi-v2-samples.md#b57-delete-実行中の指令の取り消し時間帯指定)）。
-- 取り消しは SKU・サイトの種類を問わず同じ方法です（consumer 単機サイトの DR 指示、`components.length ≥ 2` のサイトの `negawatt-spot` を含む）。打ち切った DR スケジュールのクールダウン（[§9.4](#dr-指示の追加バリデーション)）は、短縮後の `end_time` から数えます。
+- 取り消しは SKU・サイトの種類を問わず同じ方法です（consumer 単機サイトの DR 指示、`components.length ≥ 2` のサイトの `negawatt-spot` を含む）。打ち切った DR 指示のスケジュールのクールダウン（[§9.4](#dr-指示の追加バリデーション)）は、短縮後の `end_time` から数えます。
 - 取り消しは取り消しの時刻からしか効かないため、DELETE を受け付けた時刻によっては、取り消したい指令の開始直後の一部（最大 2 分未満）が実行されることがあります。
-- **実行済みの部分は削除できません。** 完了済みのスケジュールと、打ち切り済みのスケジュール（打ち切りまでの部分）は、DELETE でも上書き POST でも削除・変更されず、履歴として `GET /control/active_power/schedules` で取得できます（過去 30 日、[§9.5.2](#952-スケジュール取得-get-controlactive_powerschedules)）。削除されるのは、未実行のスケジュール（実行中のスケジュールは未実行の部分）だけです。
+- **実行済みの部分は削除できません。** 完了済みのスケジュールと、打ち切り済みのスケジュールの打ち切りまでの部分のうち、実行済みの部分は、DELETE でも上書き POST でも削除・変更されず、履歴として `GET /control/active_power/schedules` で取得できます（過去 30 日、[§9.5.2](#952-スケジュール取得-get-controlactive_powerschedules)）。削除されるのは、未実行のスケジュール（実行中のスケジュールは未実行の部分）だけです。
 - `end_time` より後のスケジュールは取り消されず、そのまま実行されます。
 - `status: 9`（out of service）の間も取り消せます。
 
@@ -2278,7 +2307,7 @@ DR 履行評価に用いる **consumer component を含むサイトの 30 分粒
 > - **発電リソース（generator）**: 基準値 = 計画発電量（事業者が決定、負値で送電方向）→ `/control/active_power` schedule の `baseline_kw`
 > - **蓄電池（battery）**: 基準値 = 計画運転値（事業者が決定）→ `/control/active_power` schedule の `baseline_kw`
 >
-> 需給調整市場で消費リソースが応札する場合（`frr` / `rr` 等での DR 参加）、consumer 単機サイトでは、基準値計画として TSO に提出されるのは本 API の `/baseline` 登録値である（`components.length ≥ 2` のサイトでは、`negawatt-spot` 以外の指令の基準値は指令の `baseline_kw`）。
+> 需給調整市場で消費リソースが応札する場合（`frr` / `rr` 等での DR 参加）、consumer 単機サイトでは、アグリゲーターが TSO に提出する基準値計画と同じ値を、本 API の `/baseline` に登録する（`components.length ≥ 2` のサイトでは、`negawatt-spot` 以外の指令の基準値は指令の `baseline_kw`）。
 
 | 項目 | 本仕様の扱い |
 |------|--------------|
@@ -2331,7 +2360,7 @@ POST /baseline
 | スロットが保管期間の外（`start_time` が現在時刻 - 365 日 より前、または現在時刻 + 90 日 より先）| 400 | `invalid_parameter` |
 | ボディの `ems_id` がパスの `ems_id` と異なる | 400 | `invalid_parameter` |
 | 対象サイトに `consumer` component なし | 404 | `baseline_not_applicable` |
-| **当該スロットで DR の実行が開始済み**（当該スロットの開始時刻以降で、そのスロットを含む DR が実行中または完了済み。対象は実行した DR だけで、(1) consumer 単機サイトへの DR 指示（FCR の指令を含む。[§9.4](#dr-指示の追加バリデーション) の DR 指示の定義どおり）、(2) `components.length ≥ 2` のサイトの、実行した `negawatt-spot` の指令（配分先を問わない）、(3) `components.length ≥ 2` のサイトで consumer component に削減を配分したほかの SKU の指令。`delta_kw: 0.0` の指令（FCR を含む `compound` を除く。応動量 0 の指令で、DR 指示ではない）と、サイトの `status: 9` などで実行されなかった指令のスロットは、ロックしない）| 422 | `baseline_locked_after_dr` |
+| **当該スロットで DR の実行が開始済み**（当該スロットの開始時刻以降で、そのスロットを含む DR が実行中または完了済み。対象は実行した DR だけで、(1) consumer 単機サイトへの DR 指示（FCR だけの指令を含む。[§9.4](#dr-指示の追加バリデーション) の DR 指示の定義どおり）、(2) `components.length ≥ 2` のサイトの、実行した `negawatt-spot` の指令（配分先を問わない）、(3) `components.length ≥ 2` のサイトで consumer component に削減を配分したほかの SKU の指令。`delta_kw: 0.0` の指令（FCR を含む `compound` を除く。応動量 0 の指令で、DR 指示ではない）と、サイトの `status: 9` などで実行されなかった指令のスロットは、ロックしない）| 422 | `baseline_locked_after_dr` |
 
 ##### 登録の判定順
 
@@ -2354,13 +2383,13 @@ POST /baseline
 
 > **ロックの対象**: DR の実行が開始済みのスロットをロックする。対象は実行した DR だけで、次のとおり。
 >
-> - (1) consumer 単機サイトへの DR 指示（FCR の指令を含む。[§9.4](#dr-指示の追加バリデーション) の DR 指示の定義どおり）
+> - (1) consumer 単機サイトへの DR 指示（FCR だけの指令を含む。[§9.4](#dr-指示の追加バリデーション) の DR 指示の定義どおり）
 > - (2) `components.length ≥ 2` のサイトの、実行した `negawatt-spot` の指令（配分先を問わない）
 > - (3) `components.length ≥ 2` のサイトで consumer component に削減を配分したほかの SKU の指令
 >
-> consumer 単機サイトの FCR の指令（`sku: "fcr"` の指令と、FCR を含む `compound` の `delta_kw: 0.0` の指令）は DR 指示なので、実行した場合はロックする（DR 履行量・回数・時間には含めない）。それ以外の `delta_kw: 0.0` の指令（FCR を含む `compound` を除く。応動量 0 の指令で、DR 指示ではない）と、サイトの `status: 9` などで実行されなかった指令のスロットは、ロックしない。
+> consumer 単機サイトの FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`）は DR 指示なので、実行した場合はロックする（DR 履行量・回数・時間には含めない）。それ以外の `delta_kw: 0.0` の指令（FCR を含む `compound` を除く。応動量 0 の指令で、DR 指示ではない）と、サイトの `status: 9` などで実行されなかった指令のスロットは、ロックしない。`components.length ≥ 2` のサイトでは、FCR を含む `compound` の `delta_kw: 0.0` の指令もロックしない（consumer component への削減の配分がないため）。
 >
-> ロックの対象は、DR 履行量の対象（[§9.6.5](#965-dr-履行評価への接続)）より広い（consumer 単機サイトの FCR の指令はロックするが、DR 履行量・回数・時間には含めない）。
+> ロックの対象は、DR 履行量の対象（[§9.6.5](#965-dr-履行評価への接続)）より広い（consumer 単機サイトの FCR だけの指令はロックするが、DR 履行量・回数・時間には含めない）。
 
 ##### 重複登録（後勝ち）
 
@@ -2372,8 +2401,8 @@ POST /baseline
 {
   "ems_id": "...",
   "registered": [
-    { "start_time": "...", "end_time": "...", "baseline_kw": 1500.0, "action": "created" },
-    { "start_time": "...", "end_time": "...", "baseline_kw": 1480.0, "action": "overwritten" }
+    { "start_time": "...", "end_time": "...", "baseline_kw": 1500.0, "method_note": "...", "action": "created" },
+    { "start_time": "...", "end_time": "...", "baseline_kw": 1480.0, "method_note": "...", "action": "overwritten" }
   ],
   "timestamp": "..."
 }
@@ -2457,10 +2486,10 @@ dr_delivered_kwh = Σ_{30分コマ i} max(0, baseline_kwh_i - import_kwh_i)
 - **評価の単位**: UTC の 30 分コマ（00 分 / 30 分境界）ごとに `max(0, ·)` を計算し、その合計を `dr_delivered_kwh` とする（DR の期間全体や取得期間全体で 1 回だけ `max(0, ·)` を取るのではない）。受電量が基準を上回ったコマの値は 0 で、ほかのコマの履行量を打ち消さない。
 - **同じコマの中の複数のスケジュール**: 後勝ちの上書きや時間帯指定の DELETE で `schedule_id` が分かれても、同じコマの中の DR 指示の時間はまとめて 1 回計算する（スケジュールごとに `max(0, ·)` を取らない）。`h_i` は、そのコマの中で DR 指示を実行した時間の合計で、計測欠損の時間、サイトの `status: 9` の時間、`/baseline` が未登録のスロットの時間は除く（下記）。
 - **DR 指示のスケジュールと DR 発動時間帯**: 対象のスケジュールと DR 発動時間帯は次のとおり（打ち切った DR は短縮後の `end_time` まで）。
-    - consumer 単機サイト: 対象は DR 指示（[§9.4](#dr-指示の追加バリデーション)）のスケジュールで、DR 発動時間帯は、そのスケジュールを実行した時間帯（`start_time` から `end_time` まで）とする。ただし、`dr_active` を変えない FCR の指令（`sku: "fcr"` の指令と、FCR を含む `compound` の `delta_kw: 0.0` の指令。[§10.4](#consumer高速応答-drでの-fcr-応動)）は、DR 指示として検証するが、DR 履行量・回数・時間には含めない。
+    - consumer 単機サイト: 対象は DR 指示（[§9.4](#dr-指示の追加バリデーション)）のスケジュールで、DR 発動時間帯は、そのスケジュールを実行した時間帯（`start_time` から `end_time` まで）とする。ただし、`dr_active` を変えない FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`。[§10.4](#consumer高速応答-drでの-fcr-応動)）は、DR 指示として検証するが、DR 履行量・回数・時間には含めない。
     - `components.length ≥ 2` のサイトの `negawatt-spot` の指令: DR 発動時間帯は、配分先を問わず、指令を実行した全期間とする。`delta_kw: 0.0` の指令と、全 component が `skipped_incompatible` で実行されなかった時間帯は含めない。
     - `components.length ≥ 2` のサイトのほかの SKU の指令: DR 発動時間帯は、consumer component の `dr_active` が 1 の時間（EMS が consumer component に 0 以外の削減（`delta_kw`）を配分している時間）だけとする。`delta_kw: 0.0` の指令と、consumer component に配分しなかった指令は含めない。FCR の応動（`fcr_response_kw` の配分）は `dr_active` を変えないので含めない。
-    - `baseline_locked_after_dr` の対象（[§9.6.3](#963-post-baseline--登録一括)）は、ここでの対象より広い（consumer 単機サイトの FCR の指令はロックするが、DR 履行量・回数・時間には含めない）。
+    - `baseline_locked_after_dr` の対象（[§9.6.3](#963-post-baseline--登録一括)）は、ここでの対象より広い（consumer 単機サイトの FCR だけの指令はロックするが、DR 履行量・回数・時間には含めない）。
 - **`/measurements/energy` のレコードとの対応**: `data[]` の各レコードの値は、上の式のうち、そのレコードの集計区間に入る部分の合計とする。`interval_seconds: 1800` のレコードはコマ別の値、`3600` / `86400` のレコードは含まれる 30 分コマの値の合計、省略時（期間全体 1 レコード）は取得期間内の全コマの値の合計で、コマ別の `data[]` の合計と一致する（値は小数第 1 位に丸めるため、丸めの分だけずれることがある。[§9.8](#レスポンス構造data-統一)）。取得期間の端やレコードの境界が 30 分コマの途中にある場合は、そのコマのうちレコードの集計区間に入る部分だけで `max(0, ·)` を計算する。このため、`start_time` が 30 分境界でない取得では、1 つのコマが 2 つのレコードに分かれ、`Σ data[]` が省略時の値と一致しないことがある（履行量の確認では `start_time` を 30 分境界に合わせる。[§9.8](#レスポンス構造data-統一)）。
 - **battery の放電・逆潮流**: battery の放電で受電が減った分は履行量に含まれ、送電（逆潮流）分は含まれない。
 - **`/measurements/energy` の `baseline_kwh` との違い**: ここでの `baseline_kwh_i` は `/baseline` の登録値の積分で、`components.length ≥ 2` のサイトの `/measurements/energy` の `baseline_kwh`（サイトの `baseline_kw` の積分、[§9.8](#98-電力量履歴-measurementsenergy)）とは異なる。
@@ -2474,9 +2503,9 @@ dr_delivered_kwh = Σ_{30分コマ i} max(0, baseline_kwh_i - import_kwh_i)
     - 切れ目なく続く DR 指示は、`schedule_id` が分かれていても 1 回と数える（後勝ちの上書きで指令値を変えた場合と、分割で残った部分）。前の DR 指示の `end_time` と次の DR 指示の `start_time` が同じ時刻なら、連続とみなす。
     - 間に DR 指示でない時間（指令なし、待機指令、`delta_kw: 0.0` の指令、DELETE で取り消した時間）があれば、別の回と数える。
     - サイトの `status: 9` の時間は、DR を実行していない時間で、切れ目になる。DR の途中でサイトが `status: 9` になり、復帰した場合は、`status: 9` の時間の前後を別の回と数える（2 回）。
-    - consumer 単機サイトで、DR の間に FCR だけの指令（`sku: "fcr"` の指令、または FCR を含む `compound` の `delta_kw: 0.0` の指令）が挟まる場合、FCR だけの指令の時間は、回数・時間の上では DR でない時間として扱う（前後の DR は別の回と数える）。
+    - consumer 単機サイトで、DR の間に FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`）が挟まる場合、FCR だけの指令の時間は、回数・時間の上では DR でない時間として扱う（前後の DR は別の回と数える）。
     - サイトの `status: 9` で実行されなかった DR は数えない。
-    - `components.length ≥ 2` のサイトでは、DR 発動時間帯（上記）のひと続きを 1 回と数える（DR 発動時間帯が 1 秒もない指令は数えない。切れ目なく続くかどうかは、この DR 発動時間帯に対して判定する）。`negawatt-spot` 以外の SKU の指令で、1 つの指令の中で consumer component の `dr_active` が 1 → 0 → 1 と変わる場合は、`dr_active` が 0 の時間が切れ目になり、2 回と数える。
+    - `components.length ≥ 2` のサイトでは、DR 発動時間帯（上記）のひと続きを 1 回と数える（DR 発動時間帯が 1 秒もない指令は数えない。切れ目なく続くかどうかは、この DR 発動時間帯に対して判定する）。`negawatt-spot` 以外の SKU の指令で、1 つの指令の中で consumer component の `dr_active` が 1 → 0 → 1 と変わる場合は、`dr_active` が 0 の時間が切れ目になり、2 回と数える。`negawatt-spot` の指令で、全 component が `skipped_incompatible` の時間は、DR 発動時間帯に含めないので（上記）、切れ目になる。
 - **時間（`dr_total_dispatched_minutes`）**: 取得期間内に DR 指示を実行した時間（DR 発動時間帯。サイトの `status: 9` の時間を除く）を秒で合計し、60 で割って小数点以下を切り捨てる。
 - **回数・時間に含める時間**: 計測欠損の時間帯と `/baseline` が未登録のスロットは、DR を実行していれば回数・時間に含める（除くのは DR 履行量だけ）。
 
@@ -2530,7 +2559,7 @@ POST /measurements/active_power
 | `request_id` | string | 任意 | リクエスト識別子（レスポンスに返却）|
 | `start_time` | string | ○ | 取得開始時刻（ISO 8601、**過去 60 日以内**。それ以前は 404）|
 | `end_time` | string | ○ | 取得終了時刻（ISO 8601）|
-| `interval_seconds` | integer | 任意 | サンプリング間隔（秒）。**`1`（高頻度サンプル）/ `60` / `1800`（30 分）/ `3600`（1 時間）/ `86400`（日次）の 5 値のみ**指定可（それ以外は 400 `invalid_parameter`）。**省略時は `60`**（60 秒間隔の時系列）。本 API は瞬時値の**サンプリング間隔**（[§9.8](#98-電力量履歴-measurementsenergy) の集計粒度とは意味が異なる。`1800` 以上は 30 分コマ・日次トレンドの参照用）|
+| `interval_seconds` | integer | 任意 | サンプリング間隔（秒）。**`1`（高頻度サンプル）/ `60` / `1800`（30 分）/ `3600`（1 時間）/ `86400`（日次）の 5 値のみ**指定可（それ以外は 400 `invalid_parameter`）。**省略時は `60`**（60 秒間隔の時系列）。本 API の `interval_seconds` は、瞬時値の**サンプリング間隔**である（[§9.8](#98-電力量履歴-measurementsenergy) の集計粒度とは意味が異なる。`1800` 以上は 30 分コマ・日次トレンドの参照用）|
 
 #### レスポンスのトップレベル項目（`/measurements/active_power`）
 
@@ -2549,13 +2578,13 @@ POST /measurements/active_power
 
 | 項目名 | 型 | 単位 | 適用 | 説明 |
 |--------|------|:----:|------|------|
-| `current_kw` | number | kW | 全 | 連系点絶対電力（受電+/送電-、`components.length ≥ 2` のサイトはサイト連系点合計）|
-| `delta_kw` | number\|null | kW | 全 | **実測差分** = `current_kw - baseline_kw`（連系点単方向Δ）。`components.length ≥ 2` のサイト: サイトレベルおよび `components[]` 内 battery / generator / consumer に格納 |
+| `current_kw` | number（`components[]` 内は number\|null）| kW | 全 | 連系点絶対電力（受電+/送電-、`components.length ≥ 2` のサイトはサイト連系点合計）。サイト全体の `current_kw` が欠損の時刻は、レコードごと含めない。サイトの値はあるが、一部の component だけ計測欠損の場合は、`components[]` 内のその component の `current_kw` を `null` で返す（`/status/details` と同じ）|
+| `delta_kw` | number（`components[]` 内は number\|null）| kW | 全 | **実測差分** = `current_kw - baseline_kw`（連系点単方向Δ）。`components.length ≥ 2` のサイト: サイトレベルおよび `components[]` 内 battery / generator / consumer に格納。サイトレベルの値は、欠損の時刻のレコードを返さないので `null` にならない。計測欠損の component の `delta_kw` は `null` |
 | `dispatched_delta_kw` | number\|null | kW | 全 | **その時点で実行中のスケジュールから配信されていた指令Δ電力**（時系列達成度分析用）。実行中のスケジュールがない時刻 / FCR のみ実行中 / `status: 9` の間は `null`（FCR は `fcr_response_kw` で表現）。値の詳細は [§4.2](#42-電力フィールドの関係式)。`delta_kw / dispatched_delta_kw` で時系列達成度を算出可能（`dispatched_delta_kw` が 0 の時間帯と、FCR を含む `compound` では達成度を算出しない）|
 | `fcr_response_kw` | number\|null | kW | 全（FCR を含む指令の実行中に非null。`status: 9` の間は `null`）| FCR 応動可能量（双方向幅、絶対値）。`/specifications` の `site_capability.fcr_capable: true` のサイトでのみ意味を持つ。`components.length ≥ 2` のサイト: サイトレベル合計 + `components[]` 内 fcr_capable component に格納 |
 | `compound_breakdown` | object\|null | - | 全（`compound` の指令の実行中で、`compound_breakdown` を指定した場合に非null）| 複合商品の約定量の内訳（キー: `fcr_response_kw` / `s-frr` / `frr` / `rr` の組み合わせ）。それ以外は `null`（[§7.4](#74-複合商品-compound) 参照）|
 | `baseline_kw` | number | kW | 全 | ベースライン電力（精算用、generator は計画発電量を負値で表現、未設定時は 0。値の決め方は [§9.2.2](#922-statusdetails-詳細) と同じ）。`components[]` 内の値は、サイトの `baseline_kw` を EMS が各 component に割り当てた内部の基準値（参考値）|
-| `soc` | number\|null | % | battery component を含むサイト（サイトレベル）| SOC（`components.length ≥ 2` のサイトでは `components[]` 内 battery component に格納）|
+| `soc` | number\|null | % | battery component を含むサイト（サイトレベル）| SOC（battery 単機サイトではサイトレベルに返す。`components.length ≥ 2` のサイトでは、サイトレベルには返さず（キーを省略）、`components[]` 内 battery component に格納）|
 | `irradiance_w_m2` | number\|null | W/m² | generator (kind=pv) component を含むサイト | 日射強度（任意）。`components.length ≥ 2` のサイトでは `components[]` 内 generator component に格納 |
 | `dr_active` | integer\|null | - | consumer component を含むサイト | DR 応動状態。`components.length ≥ 2` のサイトでは `components[]` 内 consumer component に格納 |
 | `dr_target_reduction_kw` | number\|null | kW | consumer component を含むサイト（応動中のみ非null）| DR 指令削減量。`components.length ≥ 2` のサイトは同上 |
@@ -2583,7 +2612,7 @@ POST /measurements/active_power
 
 **期間制限**: 取得期間（`end_time - start_time`）は最大 **31 日**。超過時は 410 エラー（`period_too_long`。[§8.3.1](#831-measurementsactive_power瞬時電力履歴) 参照）。
 
-**取得期間中の out_of_service 扱い**: 期間中に `status: 9` だった時刻のレコードは、計測値が存在する場合は含まれます。計測欠損時刻はレコードに含まれません（`current_kw` が `null` のレコードは返しません。連続性保証なし、欠損補完はクライアント側で実施）。
+**取得期間中の out_of_service 扱い**: 期間中に `status: 9` だった時刻のレコードは、計測値が存在する場合は含まれます。計測欠損時刻はレコードに含まれません（サイト全体の `current_kw` が `null` のレコードは返しません。連続性保証なし、欠損補完はクライアント側で実施）。サイトの値はあるが、一部の component だけ計測欠損の場合は、レコードを返し、`components[]` 内のその component の `current_kw` / `delta_kw` を `null` で返します（`/status/details` と同じ）。
 
 サンプル: [付録 B.7](ems-openapi-v2-samples.md#b7-measurementsactive_power)
 
@@ -2661,7 +2690,7 @@ POST /measurements/energy
 | 電力量（kWh）系フィールド | number | 定義・適用条件は次項「レスポンス項目」のとおり（`import_kwh` / `export_kwh` / `baseline_kwh` / `self_consumed_kwh` / `grid_to_load_kwh` / `consumption_kwh` / `imbalance_kwh` / `fit_export_kwh` / `fip_export_kwh` / `non_subsidized_export_kwh` / `curtailed_kwh` 系 / `dr_delivered_kwh`）。値は**当該レコードの集計区間の集計値** |
 | `components[]` | array | `components.length ≥ 2` のサイトでは各レコード内に返却（経路追跡フィールド含む）|
 
-**イベント系フィールドの扱い**: `dr_dispatched_count` / `dr_total_dispatched_minutes` は**期間サマリとしてトップレベルのみ**に返却し、`data[]` 各レコードには含めない（発動がコマを跨いだ場合の計上ルールの曖昧さを持ち込まないため。`components[]` 内にも配置しない）。回数は、取得期間内に実行した時間がある DR の数とする（切れ目なく続く DR 指示は、`schedule_id` が分かれていても 1 回。間に DR 指示でない時間があれば別の回。サイトの `status: 9` の時間、consumer 単機サイトの FCR だけの指令の時間、`components.length ≥ 2` のサイトの `negawatt-spot` 以外の SKU の指令で consumer component の `dr_active` が 0 の時間も、切れ目になる）。時間は、取得期間内に DR 指示を実行した時間を秒で合計し、60 で割って小数点以下を切り捨てた値とする。サイトの `status: 9` で実行されなかった DR とその時間、consumer 単機サイトへの FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`）は含めない。計測欠損の時間帯と `/baseline` が未登録のスロットは、DR を実行していれば回数・時間に含める（[§9.6.5](#965-dr-履行評価への接続)）。
+**イベント系フィールドの扱い**: `dr_dispatched_count` / `dr_total_dispatched_minutes` は**期間サマリとしてトップレベルのみ**に返却し、`data[]` 各レコードには含めない（発動がコマを跨いだ場合の計上ルールの曖昧さを持ち込まないため。`components[]` 内にも配置しない）。回数は、取得期間内に実行した時間がある DR の数とする（切れ目なく続く DR 指示は、`schedule_id` が分かれていても 1 回。間に DR 指示でない時間があれば別の回。サイトの `status: 9` の時間、consumer 単機サイトの FCR だけの指令の時間、`components.length ≥ 2` のサイトの `negawatt-spot` 以外の SKU の指令で consumer component の `dr_active` が 0 の時間、`components.length ≥ 2` のサイトの `negawatt-spot` で全 component が `skipped_incompatible` の時間も、切れ目になる）。時間は、取得期間内に DR 指示を実行した時間を秒で合計し、60 で割って小数点以下を切り捨てた値とする。サイトの `status: 9` で実行されなかった DR とその時間、consumer 単機サイトへの FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`）は含めない。計測欠損の時間帯と `/baseline` が未登録のスロットは、DR を実行していれば回数・時間に含める（[§9.6.5](#965-dr-履行評価への接続)）。
 
 **集計整合性**: 同一期間・同一条件において、省略時（期間全体 1 レコード）の各 kWh フィールド値 = `interval_seconds` 指定時の `Σ data[]` が成立する（イベント系フィールドを除く）。ただし、kWh の値はレコードごとに小数第 1 位に丸めるため、省略時の値と `Σ data[]` は、丸めの分だけずれることがある（全 kWh フィールド共通）。計測欠損・`out_of_service` 時間帯は 0 として集計されるため、`data[]` は欠損レコードのスキップなく全区間分を返却する（瞬時電力履歴の欠損スキップ方式とは異なる）。ただし、`dr_delivered_kwh` は、計測欠損とサイトの `status: 9` の時間帯、`/baseline` が未登録のスロットを集計から除く（受電量を 0 とみなして履行量を算定しない。除外の有無は `/measurements/active_power` の欠損と `status` で確認する。瞬時電力履歴の保管は 60 日なので、それより前の期間は、除外の有無を確認できない。[§9.6.5](#965-dr-履行評価への接続)）。`dr_delivered_kwh` は UTC の 30 分コマごとに `max(0, ·)` を計算した値の合計なので（同じコマの中の DR 指示の時間は、`schedule_id` が分かれていても合計して 1 回計算する）、省略時の値はコマ別の `data[]` の合計と一致し、`interval_seconds: 3600` / `86400` のレコードは含まれる 30 分コマの値の合計になる（`start_time` が 30 分境界でない取得では、1 つのコマが 2 つのレコードに分かれるため、一致しないことがある）。
 
@@ -2683,7 +2712,7 @@ POST /measurements/energy
 | `self_consumed_kwh` | number | kWh | サイトレベル | **自家消費量** = `generator.to_load_kwh` + `battery.to_load_kwh`（generator 由来 + battery 由来両方を含む）|
 | `grid_to_load_kwh` | number | kWh | サイトレベル | サイト連系点経由で系統から負荷へ直接供給された量。`import_kwh - battery.from_grid_kwh` の関係。consumer component を含まないサイトでは常に 0 |
 | `consumption_kwh` | number | kWh | consumer component を含むサイト | 負荷部の総消費量 = `grid_to_load_kwh + generator.to_load_kwh + battery.to_load_kwh`。`components.length ≥ 2` のサイトでは `components[]` 内 consumer component に格納 |
-| `imbalance_kwh` | number | kWh | `site_capability.balancing_responsible: true` のサイト | 計画値同時同量のインバランス（FIP / non_subsidized）|
+| `imbalance_kwh` | number | kWh | `site_capability.balancing_responsible: true` のサイト | 計画値同時同量のインバランス（FIP の電源と、計画値同時同量の責任を負う non_subsidized の電源。non_subsidized は契約による）|
 | `fit_export_kwh` | number | kWh | FIT 区分の generator component を含むサイト | FIT 対象として系統に直接送電した量。battery 併設不可のため単機 FIT は `export_kwh` と一致 |
 | `fip_export_kwh` | number | kWh | FIP 区分の generator component を含むサイト | FIP 対象として generator から連系点に直接送電した量（battery 経由は別計上）|
 | `non_subsidized_export_kwh` | number | kWh | non_subsidized 区分の generator component を含むサイト | 助成なしで系統に直接送電した量 |
@@ -2692,10 +2721,12 @@ POST /measurements/energy
 | `non_firm_curtailed_kwh` | number | kWh | `site_capability.non_firm_connection: true` のサイト | ノンファーム連系による系統混雑時の抑制量 |
 | `manual_curtailed_kwh` | number | kWh | generator component を含むサイト | EMS運用担当による手動制御の抑制量 |
 | `dr_delivered_kwh` | number | kWh | consumer component を含むサイト | DR 履行量。UTC の 30 分コマごとに max(0, `/baseline` の登録値 × そのコマの中で DR 指示を実行した時間 − その時間の `import_kwh`) を計算し、その合計を返す（連系点で評価。DR 発動時間帯のみ集計。同じコマの中の DR 指示の時間は、`schedule_id` が分かれていても合計して 1 回計算する。計測欠損とサイトの `status: 9` の時間帯、`/baseline` が未登録のスロットは集計から除く。consumer 単機サイトへの FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`）は含めない。[§9.6.5](#965-dr-履行評価への接続)）。`interval_seconds: 3600` / `86400` のレコードは、含まれる 30 分コマの値の合計。`components.length ≥ 2` のサイトでもサイトレベルに格納し（`components[]` 内には返さない）、battery の放電で受電が減った分を含む |
-| `dr_dispatched_count` | integer | - | consumer component を含むサイト（レスポンスのトップレベルだけ。`data[]` に含めない）| 期間内 DR 発動回数（取得期間内に実行した時間がある DR の数。切れ目なく続く DR 指示は、`schedule_id` が分かれていても 1 回（後勝ちの上書きで指令値を変えた場合と、分割で残った部分）。間に DR 指示でない時間があれば別の回。サイトの `status: 9` の時間、consumer 単機サイトの FCR だけの指令の時間、`components.length ≥ 2` のサイトの `negawatt-spot` 以外の SKU の指令で consumer component の `dr_active` が 0 の時間も、切れ目になる。打ち切った DR も 1 回。開始前に取り消した DR、`delta_kw: 0.0` の指令、サイトの `status: 9` で実行されなかった DR、consumer 単機サイトへの FCR の指令は数えない。[§9.6.5](#965-dr-履行評価への接続)）|
+| `dr_dispatched_count` | integer | - | consumer component を含むサイト（レスポンスのトップレベルだけ。`data[]` に含めない）| 期間内 DR 発動回数（取得期間内に実行した時間がある DR の数。切れ目なく続く DR 指示は、`schedule_id` が分かれていても 1 回（後勝ちの上書きで指令値を変えた場合と、分割で残った部分）。間に DR 指示でない時間があれば別の回。サイトの `status: 9` の時間、consumer 単機サイトの FCR だけの指令の時間、`components.length ≥ 2` のサイトの `negawatt-spot` 以外の SKU の指令で consumer component の `dr_active` が 0 の時間、`components.length ≥ 2` のサイトの `negawatt-spot` で全 component が `skipped_incompatible` の時間も、切れ目になる。これらの切れ目は回数の数え方で、クールダウンの判定（[§9.4](#dr-指示の追加バリデーション)）には使わない。打ち切った DR も 1 回。開始前に取り消した DR、`delta_kw: 0.0` の指令、サイトの `status: 9` で実行されなかった DR、consumer 単機サイトへの FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`）は数えない。[§9.6.5](#965-dr-履行評価への接続)）|
 | `dr_total_dispatched_minutes` | integer | 分 | consumer component を含むサイト（レスポンスのトップレベルだけ。`data[]` に含めない）| 期間内 DR 発動の合計時間（分。取得期間内に DR 指示を実行した時間を秒で合計し、60 で割って小数点以下を切り捨てる。打ち切った DR は開始から短縮後の `end_time` までの実行した時間。サイトの `status: 9` で実行されなかった時間は含めず、計測欠損と `/baseline` が未登録の時間は含める。consumer 単機サイトへの FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`）は含めない。[§9.6.5](#965-dr-履行評価への接続)）|
 | `components` | array | - | `components.length ≥ 2` | `components.length ≥ 2` のサイトでは必須返却。単機サイトはサイトレベル値と同値のため省略可。返却時、各 component の上記フィールドサブセット + `component_id` + `component_type`。さらに battery component には経路追跡フィールド（`from_generator_kwh` / `from_grid_kwh` / `to_grid_kwh` / `to_load_kwh`）、generator component には経路追跡フィールド（`to_battery_kwh` / `to_load_kwh`）を含む（後述）|
 | `timestamp` | string | - | 全 | API 応答時刻（ISO 8601 UTC）|
+
+> **制度別・理由別の kWh の配置**: `components.length ≥ 2` のサイトでは、`fit_export_kwh` / `fip_export_kwh` / `non_subsidized_export_kwh` と `fit_curtailed_kwh` / `non_firm_curtailed_kwh` / `manual_curtailed_kwh` は、`curtailed_kwh` と同じく `components[]` 内 generator component に格納する（サイトレベルには返さない）。`imbalance_kwh` は、サイトレベル（generator component の合計）と generator component の両方に返す。
 
 > **損失について（battery）**: 連系点基準のため、`import_kwh - export_kwh` は蓄電池内部のエネルギー収支とは一致しません（PCS 効率・自己放電・補機電力の分が損失として計上）。
 
@@ -2747,7 +2778,7 @@ graph LR
 | `to_battery_kwh` | number | kWh | FIP / non_subsidized | **当該 generator component から** 同サイト内 battery を充電した量（`battery.from_generator_kwh` と対称、同値）|
 | `to_load_kwh` | number | kWh | 全 | **当該 generator component から** 同サイト内 load に直接供給した量 |
 | `curtailed_kwh` | number | kWh | 全 | 出力制御により抑制された発電電力量 |
-| `imbalance_kwh` | number | kWh | FIP / non_subsidized | 計画値同時同量のインバランス（`site_capability.balancing_responsible: true` のサイトのみ）|
+| `imbalance_kwh` | number | kWh | FIP / non_subsidized | 計画値同時同量のインバランス（`site_capability.balancing_responsible: true` のサイトのみ。non_subsidized は、計画値同時同量の責任を負う契約の場合）|
 
 > **二重計上回避**: `fip_export_kwh` / `non_subsidized_export_kwh` は **generator から連系点への直接送電のみ** を表します。battery が系統に送電した分は `battery.to_grid_kwh` で別計上されます。site レベルの送電量は `site.export_kwh = generator.{fit|fip|non_subsidized}_export_kwh + battery.to_grid_kwh` の合計として算出します。
 
@@ -2799,14 +2830,15 @@ site.export_kwh
 出力制御指令期間における「発電可能量 − 実発電量」の積分。
 
 ```
-curtailed_kwh = ∫ max(0, potential_kw − |actual_kw|) dt    （出力制御適用期間のみ）
+curtailed_kwh = ∫ max(0, potential_kw − actual_kw) dt    （出力制御適用期間のみ）
 
   potential_kw  = 当該時刻に発電可能だった電力（天候・燃料・水量等から算出）
                   PV: 日射強度 × パネル容量 × 効率
                   風力: 風速 × 風車特性カーブ
                   火力/バイオマス: 燃料投入量から導出
                   水力: 流入量・水位から導出
-  actual_kw     = 実発電量の絶対値（連系点での送電量、`|current_kw|`）
+  actual_kw     = 当該 generator の実発電電力（generator 単機サイトは |current_kw|、
+                  components.length ≥ 2 のサイトは generator component の値）
 ```
 
 **理由別内訳**: `output_control_reason` に基づき分類
@@ -2849,7 +2881,7 @@ imbalance_kwh = Σ_{30分コマ i} (actual_kwh_i − planned_kwh_i)
 | `imbalance_kwh = 0` | 計画通り | 補正不要 |
 | `imbalance_kwh < 0` | 実発電が計画不足（不足送電）| 増発方向 |
 
-**適用条件**: `site_capability.balancing_responsible: true` のサイトのみ計上（FIP / non_subsidized）。FIT 電源は計画値同時同量責任がないため、`imbalance_kwh` は **返却されない**（フィールド自体が出現しない）。
+**適用条件**: `site_capability.balancing_responsible: true` のサイトのみ計上（FIP の電源と、計画値同時同量の責任を負う non_subsidized の電源。non_subsidized は契約による）。FIT 電源は計画値同時同量責任がないため、`imbalance_kwh` は **返却されない**（フィールド自体が出現しない）。
 
 **複数 component サイトの場合**: サイトレベル `site.imbalance_kwh` は generator component の集約値。具体的には:
 
@@ -2895,7 +2927,7 @@ GET /serviceplan
 |--------|------|------|------|
 | `start_time` / `end_time` | string | 全 | 30 分スロットの開始/終了時刻 |
 | `status` (0/9) | integer | 全 | 運転計画状態 |
-| `baseline_kw` | number | 全 | スロットのベースライン電力（指令の `baseline_kw`。サイト全体（連系点）の基準値で、generator は計画発電量を負値で表現。consumer 単機サイトと、`components.length ≥ 2` のサイトへの `negawatt-spot` の指令のスロットは `/baseline` の登録値。スケジュールがないスロット（consumer 単機サイトでは `/baseline` が未登録のスロット）は 0）|
+| `baseline_kw` | number | 全 | スロットのベースライン電力（指令の `baseline_kw`。サイト全体（連系点）の基準値で、generator は計画発電量を負値で表現。consumer 単機サイトへの指令（SKU を問わない）と、`components.length ≥ 2` のサイトへの `negawatt-spot` の指令のスロットは `/baseline` の登録値。スケジュールがないスロット（consumer 単機サイトでは `/baseline` が未登録のスロット）は 0）|
 | `scheduled_delta_kw` | number\|null | `delta_kw` 指令のスケジュールが存在するスロット | 予定Δ電力（battery: 充放電指令、consumer: DR 負値削減指令、generator: 発電抑制指令、FCR 以外の SKU で値あり、未予定時 `null`）。`components.length ≥ 2` のサイトはサイトレベルの指令値（`delta_kw`）|
 | `scheduled_fcr_response_kw` | number\|null | FCR を含む指令のスケジュールが存在するスロット（`site_capability.fcr_capable: true` のサイト）| 予定 FCR 応動可能量（双方向幅、絶対値）。FCR を含む指令（`fcr`、FCR を含む `compound`）が予定されているスロットで非 null。`components.length ≥ 2` のサイトはサイトレベルの指令値 |
 | `scheduled_site_kw` | number\|null | `site_kw` 指令スケジュールが存在するスロット | サイトレベル制御の予定 |
@@ -2925,7 +2957,7 @@ GET /serviceplan
 |---------|------|------|---------|
 | **アグリゲーター** | VPPアグリゲーターのクライアントシステム（外部）| 市場応札・約定登録・実績収集 | 全シーケンス図 |
 | **市場** | JEPX、EPRX（電力需給調整力取引所。需給調整市場の運営機関）、ネガワット市場等 | 応札受付・約定通知 | [§10.2](#102-jepx-スポット市場jepx-da前日約定)〜10.6 |
-| **TSO** | 一般送配電事業者の系統制御センター（東電PG・関電PG等の系統側設備）| アグリゲーターへの指令の送信、EMS制御装置への LFC 信号（二次調整力①。専用線）と出力制御指令の送信、系統周波数維持 | **§10.5 のシーケンス図で明示的に登場**。他の SKU では API 経路外で関与（FCR の周波数信号、出力制御指令の配信元等） |
+| **TSO** | 一般送配電事業者の系統制御センター（東電PG・関電PG等の系統側設備）| アグリゲーターへの指令の送信、EMS制御装置への LFC 信号（二次調整力①。専用線。設備が専用線で直接受ける構成の場合）と出力制御指令の送信、系統周波数維持 | **§10.5 のシーケンス図で明示的に登場**。他の SKU では API 経路外で関与（FCR の周波数信号、出力制御指令の配信元等） |
 | **EMS API** | ENECloud EMS クラウドサーバー（本仕様の API 実装）| クライアント要求の受付、スケジュール管理、各リソースへ配信 | 全シーケンス図 |
 | **EMS制御装置** | 蓄電所・発電所・需要家サイトの **現地 EMS コントローラー**（自設備内、PCS の上位制御）| EMS API からの指令実行、PCS への制御指令、計測値返却、**FCR 自立運転（周波数偏差検知 → PCS への充放電指令）** の実装 | 全シーケンス図 |
 | **電力系統** | 物理的な電力網（周波数・電圧の場）| 周波数変動の発生場、エネルギーフローの場 | [§10.4](#104-一次調整力fcr) FCR のシーケンス図で `GRID` として登場（EMS制御装置が周波数を直接検知するため）|
@@ -2962,7 +2994,7 @@ graph LR
     GRID -.周波数信号<br/>EMS が直接検知.-> EMS
 ```
 
-> **重要**: TSO（一般送配電事業者。本書では、取引規程を引用する箇所などで「一般送配電事業者」とも表記する）は **EMS API ではなくアグリゲーターに対して** 指令を送ります（簡易指令システムなどによる二次調整力②・三次調整力の指令）。アグリゲーターがその指令を本 API 経由で各リソースに配信します。例外は、二次調整力①の LFC 信号と出力制御指令で、TSO から EMS制御装置へ直接届きます（本 API の範囲外。[§7](#7-市場応札-sku-一覧) の注記、[§4.2](#42-電力フィールドの関係式)）。FCR の周波数応動は、EMS制御装置（リソース側）が **電力系統の周波数を直接検知して自動応動** します。
+> **重要**: TSO（一般送配電事業者。本書では、取引規程を引用する箇所などで「一般送配電事業者」とも表記する）は **EMS API ではなくアグリゲーターに対して** 指令を送ります（簡易指令システムなどによる二次調整力②・三次調整力の指令）。アグリゲーターがその指令を本 API 経由で各リソースに配信します。例外は、二次調整力①の LFC 信号（設備が専用線で直接受ける構成の場合）と出力制御指令で、TSO から EMS制御装置へ直接届きます（本 API の範囲外。[§7](#7-市場応札-sku-一覧) の注記、[§4.2](#42-電力フィールドの関係式)）。FCR の周波数応動は、EMS制御装置（リソース側）が **電力系統の周波数を直接検知して自動応動** します。
 
 
 ### 10.1 市場別フロー早見表
@@ -2972,12 +3004,12 @@ graph LR
 | `jepx-da` | 計画ディスパッチ | 前日 10:00 | `schedule`（30分コマ単位）| × | `delta_kw` | 連系点Δ電力（負値=送電）|
 | `jepx-ttv` | 計画ディスパッチ | 受渡 1 時間前まで | `schedule`（既存上書き or 新規）| ○ | `delta_kw` | 同上 |
 | `fcr` | **自動応動**（周波数偏差検知）| 前日応札 | `schedule`（約定量）| × | `fcr_response_kw` + `sku: "fcr"` | 一次の ΔkW 約定量（kW。上下両方向の応動幅として扱う）|
-| `s-frr` | LFC 型（LFC 信号は本 API の範囲外）| 前日応札 | `schedule`（約定の時間帯。`delta_kw` は通常 0.0）| △（協議で本 API 経由の指令値がある場合のみ）| `delta_kw` | 通常 0.0（約定量は `contracted_kw` で渡せる。任意）|
+| `s-frr` | LFC 型（LFC 信号への追従は本 API の範囲外）| 前日応札 | `schedule`（約定の時間帯。LFC 信号を設備が専用線で直接受ける構成では、`delta_kw` は通常 0.0）| △（アグリゲーターが指令値を渡す場合のみ）| `delta_kw` | LFC 信号を設備が専用線で直接受ける構成では通常 0.0、アグリゲーターが指令値を渡す場合はその値（どちらになるかは、属地エリアの一般送配電事業者との協議で決まる指令方法による。[§7](#7-市場応札-sku-一覧) の注記）。約定量は `contracted_kw` で渡せる（任意）|
 | `frr` | 指令型（TSO の指令に従って出力を変える商品）| 前日応札 → 当日 TSO の指令 | `schedule`（暫定）→ `schedule` で上書き | ○（指令のたび）| `delta_kw` | TSO の指令値（原則として ΔkW 約定量（落札量）が上限。指令を受けるまでは 0.0）|
 | `rr` / `rr-fit` | 指令型 | 同上 | 同上 | ○（指令のたび）| `delta_kw` | 同上 |
-| `compound` | FCR は自動応動、ほかの商品は指令型 | 前日応札 → 当日 TSO の指令 | `schedule`（暫定）→ `schedule` で上書き（`frr` / `rr` を含む場合）| ○（指令のたび。`frr` / `rr` を含む場合）| `delta_kw` + `fcr_response_kw`（FCR を含む場合）+ `compound_breakdown`（任意）| `delta_kw` は FCR 以外の商品に対する TSO の指令値（指令を受けるまでは 0.0）、`fcr_response_kw` は一次の約定量、`compound_breakdown` は約定量の内訳（[§7.4](#74-複合商品-compound)）|
+| `compound` | FCR は自動応動、`frr` / `rr` は指令型、`s-frr` は LFC 型 | 前日応札 → 当日 TSO の指令 | `schedule`（暫定）→ `schedule` で上書き（`frr` / `rr` を含む場合と、アグリゲーターが `s-frr` の分を含む指令値を渡す場合）| ○（指令のたび。`frr` / `rr` を含む場合と、アグリゲーターが `s-frr` の分を含む指令値を渡す場合）| `delta_kw` + `fcr_response_kw`（FCR を含む場合）+ `compound_breakdown`（任意）| `delta_kw` は、アグリゲーターが本 API で渡す、FCR 以外の商品に対する指令値（指令を受けるまでは 0.0。`s-frr` の分は、LFC 信号を設備が専用線で直接受ける構成では含まれず、アグリゲーターが `s-frr` の分を含む指令値を渡す場合は含める。[§7](#7-市場応札-sku-一覧) の注記）、`fcr_response_kw` は一次の約定量、`compound_breakdown` は約定量の内訳（[§7.4](#74-複合商品-compound)）|
 | `negawatt-spot` | DR 削減 | 前日 or 直前 | `schedule` | ○ | `delta_kw`（負値）| 削減量 |
-| `null`（省略可）| 非市場運用指令 | （市場応札なし）| `schedule` | ○ | `delta_kw`（充電+/放電-/待機0）等 | アグリゲーター・需要家側 EMS / BAS / FEMS の運用指示、自家消費等 |
+| `null`（省略可）| 非市場運用指令 | （市場応札なし）| `schedule` | ○ | `delta_kw`（充電+/放電-/待機0）等 | 連系点Δ電力（充電は正値、放電は負値、待機は 0.0。`site_kw` を指定する場合は連系点の絶対値。[§10.7](#107-非市場応札の運用指令sku-null)）|
 
 ### 10.2 JEPX スポット市場（`jepx-da`、前日約定）
 
@@ -3160,7 +3192,7 @@ sequenceDiagram
 
 ### 10.5 二次〜三次調整力（`s-frr` / `frr` / `rr` / `rr-fit`）
 
-**特徴**: 指令型（TSO の指令に従って出力を変える商品。`s-frr` は LFC 型）。落札後に**暫定スケジュール**を登録し、TSO の指令を受けるたびに schedule を上書きします。`delta_kw` は TSO の指令値（`baseline_kw` からの差）で、落札量（ΔkW 約定量）は原則としてその上限です。指令は **TSO からアグリゲーター宛** に送られ、アグリゲーターが本 API 経由でリソースへ配信します。二次調整力①（`s-frr`）は約定の時間帯を登録し、通常は上書きしません（LFC 信号への追従は本 API の範囲外。[§7](#7-市場応札-sku-一覧) の注記）。
+**特徴**: 指令型（TSO の指令に従って出力を変える商品。`s-frr` は LFC 型）。落札後に**暫定スケジュール**を登録し、TSO の指令を受けるたびに schedule を上書きします。`delta_kw` は TSO の指令値（`baseline_kw` からの差）で、落札量（ΔkW 約定量）は原則としてその上限です。指令は **TSO からアグリゲーター宛** に送られ、アグリゲーターが本 API 経由でリソースへ配信します。二次調整力①（`s-frr`）は約定の時間帯を登録します。LFC 信号を設備が専用線で TSO から直接受ける構成では、その分はアグリゲーターの指令値に含まれないため、`delta_kw` は通常 0.0 のままで、上書きしません。アグリゲーターが二次調整力①の指令値を渡す場合は、その値で上書きします。どちらになるかは、属地エリアの一般送配電事業者との協議で決まる指令方法によります（LFC 信号への追従は本 API の範囲外。[§7](#7-市場応札-sku-一覧) の注記）。
 
 ```mermaid
 sequenceDiagram
@@ -3176,13 +3208,13 @@ sequenceDiagram
     M-->>A: 落札通知
 
     Note over A,API: 落札後（暫定スケジュール登録）
-    A->>API: POST /control/active_power<br/>type=schedule, sku=s-frr|frr|rr|rr-fit<br/>delta_kw=0.0（暫定。指令を受けるまでは指令量 0）<br/>contracted_kw=落札量（任意）
+    A->>API: POST /control/active_power<br/>type=schedule, sku=s-frr|frr|rr|rr-fit<br/>delta_kw=0.0（暫定。指令を受けるまでは指令量 0）<br/>contracted_kw=落札量（任意）<br/>start_time/end_time=提供期間
     API-->>A: 200 OK + schedule_id（暫定）
 
     Note over TSO,A: 当日（TSO の指令。提供期間中に複数回あり得る）
     TSO->>A: 指令通知（指令値・時間帯）<br/>※ TSO はアグリゲーターに通知（API 経由ではない）
 
-    Note over A,API: 上書き登録（s-frr は協議で API 経由の指令値がある場合のみ）
+    Note over A,API: 上書き登録（s-frr はアグリゲーターが指令値を渡す場合のみ）
     A->>API: POST /control/active_power<br/>type=schedule, sku=s-frr|frr|rr|rr-fit<br/>delta_kw=指令値<br/>contracted_kw=落札量（任意。暫定と同じ値を再指定）<br/>start_time=指令の到達時刻（出力の変化に時間がかかるリソースは、その分だけ前）<br/>end_time=提供期間の終了時刻
     Note right of API: 後勝ちルールで上書き<br/>（schedule_id の継承は<br/>時間帯の完全一致時のみ）
     API-->>A: 200 OK
@@ -3202,14 +3234,14 @@ sequenceDiagram
 
 > **指令値と約定量**: 需給調整市場では、取引会員は ΔkW 約定量の範囲内で一般送配電事業者の指令に従う（取引規程 各別冊 第 33 条第 3 項）。本 API の `delta_kw` には、約定量ではなく指令値を指定する。指令を受けるまでの暫定スケジュールは `delta_kw: 0.0` で登録し、指令を受けるたびに、その指令値で上書きする。暫定スケジュールを落札量で登録すると、指令を受ける前から落札量を出力する。
 >
-> **consumer 単機サイトでの上書き**: consumer 単機サイトでは、暫定スケジュール（`delta_kw: 0.0`）は DR 指示ではないが、指令値での上書きは DR 指示なので、最小継続時間（`dr_duration_below_minimum`）やクールダウン（`dr_cooldown_active`）などのチェックを受ける（[§9.4](#dr-指示の追加バリデーション)）。提供期間の終わり近くの指令や、間隔の短い再指令は登録できない場合がある。
+> **consumer 単機サイトでの上書き**: consumer 単機サイトでは、暫定スケジュール（`delta_kw: 0.0`）は DR 指示ではないが、指令値での上書きは DR 指示なので、最小継続時間（`dr_duration_below_minimum`）やクールダウン（`dr_cooldown_active`）などのチェックを受ける（[§9.4](#dr-指示の追加バリデーション)）。提供期間の終わり近くの指令は、最小継続時間を満たせず登録できない場合がある。クールダウンは、スケジュールの時刻だけで判定し、新しい DR 指示と切れ目なく続く既存の DR 指示（前の `end_time` と次の `start_time` が同じ時刻。FCR だけの指令も、DR 指示として連続に含める）とは間隔を比較しないので、連続する商品ブロックの指令は登録できる。ひと続きの DR の前後にある、切れ目のある DR との間隔が短い再指令は、登録できない場合がある。
 >
 > **指令の有効期間（簡易指令システム）**:
 >
 > - **指令の期限**: 指令は、二次調整力②は到達時刻の 5 分前まで、三次調整力①は 15 分前まで、三次調整力②は対象の 30 分コマの 60 分前までに行われる。
 > - **二次調整力②・三次調整力①**: 指令は、到達時刻から提供期間の終了時刻（連続して約定した場合は最終商品ブロックの終了時刻）まで有効で、次の指令がない間は直前の指令値を継続する。
 > - **三次調整力②**: 指令は 30 分コマ単位で、指令がない 30 分コマは前の 30 分コマの指令値を継続する。
-> - **指令量を 0 とみなす場合**: 提供期間の最初の指令が行われなかった場合と、最初の指令の到達時刻（二次調整力②は商品ブロック開始後 5 分、三次調整力①は開始後 15 分）より前の時間帯である（取引規程別冊（二次調整力②）・（三次調整力①）第 35 条第 1 項(1)・第 39 条(3)、別冊（三次調整力②）第 26 条(2)・第 35 条第 1 項。前の提供期間にほかの商品の約定がある場合は、その指令が続く）。
+> - **指令量を 0 とみなす場合**: 次の時間帯は指令量を 0 とみなす: (a) 提供期間の最初の指令が行われなかった場合は、提供期間の開始から、その後の最初の指令の到達時刻までの時間帯（提供期間中に指令が一度も行われなければ、提供期間の全体。本 API では、暫定スケジュールの `delta_kw: 0.0` がそのまま実行される時間帯）、(b) 最初の指令の到達時刻（二次調整力②は商品ブロック開始後 5 分、三次調整力①は開始後 15 分）より前の時間帯（取引規程別冊（二次調整力②）・（三次調整力①）第 35 条第 1 項(1)・第 39 条(3)、別冊（三次調整力②）第 26 条(2)・第 35 条第 1 項。前の提供期間にほかの商品の約定がある場合は、その指令が続く）。
 > - **上書きの `end_time`**: 指令を上書きするときは、`end_time` を提供期間の終了時刻とし、次の指令を受けるまで `delta_kw: 0.0` に戻さない。
 >
 > **`start_time` と到達時刻**: EMS は `start_time` から、目標（`baseline_kw + delta_kw`）へ向けて出力を変え始める（`start_time` より前には動かさない）。
@@ -3246,7 +3278,7 @@ sequenceDiagram
 
 | SKU | 対応リソース | 特記事項 |
 |-----|------------|---------|
-| `s-frr` | battery / generator（thermal / pumped_storage / biomass、調整可能型 hydro）/ consumer の component を含むサイト | 二次調整力①、応答時間中速。LFC 信号への追従は本 API の範囲外（[§7](#7-市場応札-sku-一覧) の注記）|
+| `s-frr` | battery / generator（thermal / pumped_storage / biomass、条件付きで hydro（[§7.3](#73-sku--generator_kind-対応表)））/ consumer の component を含むサイト | 二次調整力①、応答時間中速。LFC 信号への追従は本 API の範囲外。`delta_kw` は、LFC 信号を設備が専用線で直接受ける構成では通常 0.0、アグリゲーターが指令値を渡す場合はその値（[§7](#7-市場応札-sku-一覧) の注記）|
 | `frr` | battery / generator（thermal / pumped_storage / biomass、調整可能型 hydro）/ consumer の component を含むサイト | 二次調整力②、応答時間遅め |
 | `rr` | battery / generator（thermal / pumped_storage / biomass、調整可能型 hydro）/ consumer の component を含むサイト | 三次調整力① |
 | `rr-fit` | battery / generator（thermal / pumped_storage / biomass、調整可能型 hydro）/ consumer の component を含むサイト | 三次調整力②。指令は 30 分コマ単位で、60 分前までに行われる |
@@ -3296,7 +3328,7 @@ sequenceDiagram
 
 > **DR 履行量の評価の単位**: `dr_delivered_kwh` は、UTC の 30 分コマごとに `max(0, baseline_kwh − import_kwh)` を計算し、その合計を返す（`baseline_kwh` は、そのコマの `/baseline` 登録値 × そのコマの中で DR 指示を実行した時間（h）。コマ全体で実行した場合は × 0.5）。後勝ちの上書きや時間帯指定の DELETE で `schedule_id` が分かれても、同じコマの中の DR 指示の時間はまとめて 1 回計算する。計測欠損とサイトの `status: 9` の時間帯、`/baseline` が未登録のスロットは集計から除く（[§9.6.5](#965-dr-履行評価への接続)）。
 
-> **DR の回数・時間**: `dr_dispatched_count` は、切れ目なく続く DR 指示を、`schedule_id` が分かれていても 1 回と数える（間に DR 指示でない時間があれば別の回。サイトの `status: 9` の時間、consumer 単機サイトの FCR だけの指令の時間、`components.length ≥ 2` のサイトの `negawatt-spot` 以外の SKU の指令で consumer component の `dr_active` が 0 の時間も、切れ目になる）。`dr_total_dispatched_minutes` は、DR 指示を実行した時間（サイトの `status: 9` の時間を除く）を秒で合計し、60 で割って小数点以下を切り捨てる（[§9.6.5](#965-dr-履行評価への接続)）。
+> **DR の回数・時間**: `dr_dispatched_count` は、切れ目なく続く DR 指示を、`schedule_id` が分かれていても 1 回と数える（間に DR 指示でない時間があれば別の回。サイトの `status: 9` の時間、consumer 単機サイトの FCR だけの指令の時間、`components.length ≥ 2` のサイトの `negawatt-spot` 以外の SKU の指令で consumer component の `dr_active` が 0 の時間、`components.length ≥ 2` のサイトの `negawatt-spot` で全 component が `skipped_incompatible` の時間も、切れ目になる）。`dr_total_dispatched_minutes` は、DR 指示を実行した時間（サイトの `status: 9` の時間を除く）を秒で合計し、60 で割って小数点以下を切り捨てる（[§9.6.5](#965-dr-履行評価への接続)）。
 
 #### 連系区分による応札可否
 
@@ -3327,6 +3359,7 @@ DR には 3 つのレイヤーがあります:
 | 約定時間内・正常・削減成功 | `"negawatt-spot"` | `1` | `200` | 通常稼働、指令通り削減 |
 | 約定時間内・正常・削減不足 | `"negawatt-spot"` | `1` | `120` | 削減モード ON だが履行不足（指令 200 / 実 120）|
 | 約定時間内・装置故障 | `"negawatt-spot"` | `0` | `null` | 例外: 装置が削減モードに入らず |
+| 約定時間内・指令量 0（暫定スケジュール `delta_kw: 0.0` の実行中）| `"frr"` など | `0` | `null` | `delta_kw: 0.0` の指令は DR 指示とみなさない（[§9.4](#dr-指示の追加バリデーション)）|
 | 約定時間外で試験削減 | `null` | `1` | `100` | EMS運用担当マニュアル試験 |
 
 `active_sku` と `dr_active` は **論理的に独立**。両方をモニタリングして履行状態を判断してください。
@@ -3394,18 +3427,18 @@ sequenceDiagram
 
 ```mermaid
 gantt
-    title 1日の SKU 切替例（蓄電所）
+    title 1日の SKU 切替例（蓄電所。時刻は JST）
     dateFormat HH:mm
     axisFormat %H:%M
 
     section 早朝
     jepx-da (充電)         :a1, 02:00, 4h
     section 昼間
-    PV併設なら待機/jepx-da (放電)   :a2, 11:00, 4h
+    jepx-da (放電)         :a2, 11:00, 4h
     section 夕方ピーク
-    rr (約定。TSO の指令で放電) :a3, 17:00, 2h
+    rr (約定。TSO の指令で放電) :a3, 15:00, 3h
     section 夜間
-    fcr (応動可能)         :a4, 19:00, 7h
+    fcr (応動可能)         :a4, 18:00, 3h
 ```
 
 各時間帯で別 schedule を登録します。時間帯が重なる場合は、SKU を問わず後勝ちルールで上書きします（同じ時間帯に複数の SKU を並行して実行することはできません。[§9.5.1](#951-スケジュール重複時の動作後勝ちルール)）。`/control/active_power/schedules` GET で全スケジュールを一覧取得可能。
@@ -3420,7 +3453,7 @@ gantt
 | **401** | 認証失敗 | 全般 | JWT 不正、Refresh Token 不正 |
 | **403** | アクセス権限不足 | 全般 | リソースへのアクセス権なし |
 | **404** | データなし／非対応／未登録 | 履歴系 API、`/baseline`、`/control/active_power/schedules` DELETE 等 | 指定時刻のデータなし、未プロビジョン EMS ID、対象サイトに consumer component なし、存在しない `schedule_id` の取り消し（`schedule_not_found`）|
-| **409** | 取り消し不可／VPP 管理中／冪等キー競合 | `/control/active_power/schedules` DELETE、`/control/active_power`、`/baseline` POST | 完了済みスケジュールの取り消し、VPP に登録中の EMS への直接の指令・取り消し、Idempotency-Key 内容不一致 |
+| **409** | 取り消し不可／VPP 管理中／冪等キー競合 | `/control/active_power/schedules` DELETE、`/control/active_power`、`/baseline` POST | 完了済みスケジュールの取り消し、VPP に登録中の EMS への直接の指令・取り消し、Idempotency-Key 内容不一致、処理中の同じキー |
 | **410** | データ量制限超過 | 履歴系 API、`/baseline` GET | 取得期間が長すぎる（>31 日、`period_too_long`）、時系列ポイント数が 44,640 を超過（`data_points_exceeded`）、`/baseline` GET の取得期間が 7 日を超過（`baseline_query_too_large`）|
 | **422** | 前提条件未満 | DR 系、逆潮流系、`/baseline` POST | ベースライン未登録で DR 指示、DR クールダウン期間中、逆潮流規制違反、DR の実行が開始済みのスロットへのベースライン登録・修正 |
 | **429** | レートリミット超過 | 全般 | 1 時間 1000 回超過 |
@@ -3457,13 +3490,13 @@ gantt
 
 | `error_type` | HTTP | 適用箇所 | 説明 |
 |--------------|:----:|---------|------|
-| `invalid_parameter` | 400 | 全般 | パラメータ不正（形式・範囲・許容値外。例: `interval_seconds` が許容値以外、`/control/active_power` で廃止項目（`type: "immediate"`・`duration_minutes`・`component_id`）を指定、`site_kw` と `delta_kw` を同時指定、`sku: "fcr"` / `"compound"` で `site_kw` を指定、`Idempotency-Key` の形式不正（[§9.4 冪等性](#冪等性)）、`start_time` / `end_time` が範囲外または秒以下が 0 でない（[§8.2](#82-スケジュール登録パラメータ未来時刻)）、DELETE で `schedule_id` と時間帯（`start_time` / `end_time`）を両方指定または両方省略、DELETE の時刻が範囲外（[§9.5.3](#953-スケジュール削除-delete-controlactive_powerschedulesschedule_idschedule_id)）、`POST /baseline` の重複スロット・保管期間外のスロット・`ems_id` の不一致・空の `baselines[]`、`GET /baseline` の `start_time` ≥ `end_time`（[§9.6](#96-ベースライン管理-baseline)）、`GET /serviceplan` の `start_time` が範囲外（[§9.9](#99-運転計画-serviceplan)）、スケジュール一覧の `start_time_from` > `start_time_to`（[§9.5.2](#952-スケジュール取得-get-controlactive_powerschedules)））|
+| `invalid_parameter` | 400 | 全般 | パラメータ不正（形式・範囲・許容値外。例: `interval_seconds` が許容値以外、`/control/active_power` で廃止項目（`type: "immediate"`・`duration_minutes`・`component_id`）を指定、`site_kw` と `delta_kw` を同時指定、`sku: "fcr"` / `"compound"` で `site_kw` を指定、`compound_breakdown` がオブジェクトでない、`compound_breakdown` の値の型（数値以外）・範囲（±999999.9 を超える）・小数の桁の不正、`Idempotency-Key` の形式不正（[§9.4 冪等性](#冪等性)）、`start_time` / `end_time` が範囲外または秒以下が 0 でない（[§8.2](#82-スケジュール登録パラメータ未来時刻)）、DELETE で `schedule_id` と時間帯（`start_time` / `end_time`）を両方指定または両方省略、DELETE の時刻が範囲外（[§9.5.3](#953-スケジュール削除-delete-controlactive_powerschedulesschedule_idschedule_id)）、`POST /baseline` の重複スロット・保管期間外のスロット・`ems_id` の不一致・空の `baselines[]`、`GET /baseline` の `start_time` ≥ `end_time`（[§9.6](#96-ベースライン管理-baseline)）、`GET /serviceplan` の `start_time` が範囲外（[§9.9](#99-運転計画-serviceplan)）、スケジュール一覧の `start_time_from` > `start_time_to`（[§9.5.2](#952-スケジュール取得-get-controlactive_powerschedules)））|
 | `authentication_error` | 401 | 全般 | JWT 不正、Refresh Token 不正 |
 | `token_expired` | 498 | 全般 | Access Token 期限切れ（`/auth/refresh` では Refresh Token の期限切れ・無効化）|
 | `permission_denied` | 403 | 全般 | リソースへのアクセス権なし |
 | `rate_limit_exceeded` | 429 | 全般 | レートリミット超過（1 時間 1000 回）|
-| `precondition_missing` | 422 | DR 系 | 前提条件未満（汎用、より具体的なエラータイプがある場合はそちらを優先）|
-| `not_supported` | 400 / 404 | 全般 | 対象リソースで非対応の操作。`/control/active_power` では、consumer 単機サイトへの需要増の指令、`dr_capable: false` の consumer 単機サイトへの指令、`pv` / `wind` の generator 単機サイトへの増出力の指令、FIT 区分の generator 単機サイトへの `sku: null` の運用指令（いずれも待機指令を除く）。`marketable` に含まれない市場応札 SKU は `sku_not_marketable` を優先（[§9.4](#94-有効電力制御-controlactive_power)）|
+| `precondition_missing` | 422 | （予約。現行版ではどの API も返さない）| 前提条件未満（汎用、より具体的なエラータイプがある場合はそちらを優先）|
+| `not_supported` | 400 | 全般 | 対象リソースで非対応の操作。`/control/active_power` では、consumer 単機サイトへの需要増の指令、`dr_capable: false` の consumer 単機サイトへの指令、`pv` / `wind` の generator 単機サイトへの増出力の指令、FIT 区分の generator 単機サイトへの `sku: null` の運用指令（いずれも待機指令を除く）。`marketable` に含まれない市場応札 SKU は `sku_not_marketable` を優先（[§9.4](#94-有効電力制御-controlactive_power)）|
 | `data_not_available` | 404 | 履歴系 API（`/measurements/*`）、`/baseline` GET | 指定 `start_time` が保管期間外（`/measurements/active_power`: 60 日、`/measurements/energy`: 12 か月、`/baseline` GET: 12 か月）|
 | `period_too_long` | 410 | 履歴系 API（`/measurements/*`）| 取得期間（`end_time - start_time`）が 31 日を超過 |
 | `data_points_exceeded` | 410 | `/measurements/active_power` | 時系列ポイント数が 44,640 を超過 |
@@ -3472,7 +3505,7 @@ gantt
 | `baseline_out_of_range` | 400 | `/baseline` POST | `baseline_kw < 0` または `baseline_kw > site_import_max_kw` |
 | `baseline_bulk_too_large` | 400 | `/baseline` POST | 1 リクエストの `baselines[]` 件数が 336（1 週間分）を超過 |
 | `baseline_not_applicable` | 404 | `/baseline` POST/GET | 対象サイトに `consumer` component が存在しない |
-| `baseline_locked_after_dr` | 422 | `/baseline` POST | 当該スロットで DR の実行が開始済み（実行中・完了済み）（精算根拠の遡及修正は不可）。対象は実行した DR だけで、consumer 単機サイトへの DR 指示（FCR の指令を含む）、`components.length ≥ 2` のサイトの、実行した `negawatt-spot` の指令（配分先を問わない）、`components.length ≥ 2` のサイトで consumer component に削減を配分したほかの SKU の指令。`delta_kw: 0.0` の指令（FCR を含む `compound` を除く。応動量 0 の指令で、DR 指示ではない）と、サイトの `status: 9` などで実行されなかった指令のスロットは、ロックしない。ロックの対象は、DR 履行量の対象より広い（[§9.6.3](#963-post-baseline--登録一括)）|
+| `baseline_locked_after_dr` | 422 | `/baseline` POST | 当該スロットで DR の実行が開始済み（実行中・完了済み）（精算根拠の遡及修正は不可）。対象は実行した DR だけで、consumer 単機サイトへの DR 指示（FCR だけの指令を含む）、`components.length ≥ 2` のサイトの、実行した `negawatt-spot` の指令（配分先を問わない）、`components.length ≥ 2` のサイトで consumer component に削減を配分したほかの SKU の指令。`delta_kw: 0.0` の指令（FCR を含む `compound` を除く。応動量 0 の指令で、DR 指示ではない）と、サイトの `status: 9` などで実行されなかった指令のスロットは、ロックしない。`components.length ≥ 2` のサイトでは、FCR を含む `compound` の `delta_kw: 0.0` の指令もロックしない（consumer component への削減の配分がないため）。ロックの対象は、DR 履行量の対象より広い（[§9.6.3](#963-post-baseline--登録一括)）|
 | `baseline_query_too_large` | 410 | `/baseline` GET | `end_time - start_time > 7 日`（= 336 件超）|
 | `reverse_power_flow_forbidden` | 422 | `/control/active_power` | `reverse_flow_allowed: false` のサイトでの送電方向の指令、または連系点目標の送電量が `site_export_max_kw` を超える指令（[§9.4](#94-有効電力制御-controlactive_power) 逆潮流規制・送電上限）|
 | `idempotency_conflict` | 409 | `/control/active_power`、`/baseline` POST | Idempotency-Key 内容不一致（保存済みの成功（200）のレスポンスがあるキーで、本文が異なる）。または、同じキーのリクエストを処理している間に届いた、同じキーのリクエスト（[§9.4 冪等性](#冪等性)）|
@@ -3486,15 +3519,15 @@ gantt
 | `schedule_query_out_of_range` | 400 | `/control/active_power/schedules` GET | 取得範囲が過去 30 日 〜 未来 90 日 を超過 |
 | `schedule_split_too_narrow` | 400 | `/control/active_power` | 後勝ちルールによる interval splitting で生存ピース < 1 分が発生（[§9.5.1](#951-スケジュール重複時の動作後勝ちルール) 不変条件違反。時刻は 1 分単位のため通常は発生しない）|
 | `schedule_not_found` | 404 | `/control/active_power/schedules` DELETE | 指定した `schedule_id` が存在しない（DELETE で削除してから 24 時間以内の `schedule_id` への再送は 200）|
-| `schedule_not_deletable` | 409 | `/control/active_power/schedules` DELETE | 実行済みのスケジュール（`end_time` ≤ 取り消しの時刻。完了済みと、打ち切りから 24 時間を過ぎた打ち切り済み）は取り消し不可（履歴として残す）。実行中のスケジュールは打ち切り、取り消してから 24 時間以内の再送は 200（[§9.5.3](#953-スケジュール削除-delete-controlactive_powerschedulesschedule_idschedule_id)）|
+| `schedule_not_deletable` | 409 | `/control/active_power/schedules` DELETE | 実行済みのスケジュール（`end_time` ≤ 取り消しの時刻。完了済みと、打ち切りから 24 時間を過ぎた打ち切り済み。実行中で、残りが取り消しの時刻に満たないスケジュールを含む）は取り消し不可（履歴として残す）。それ以外の実行中のスケジュールは打ち切り、取り消してから 24 時間以内の再送は 200（[§9.5.3](#953-スケジュール削除-delete-controlactive_powerschedulesschedule_idschedule_id)）|
 | `fcr_response_kw_must_be_positive` | 400 | `/control/active_power` | `fcr_response_kw` に 0 以下の値を指定 |
 | `dr_reduction_below_minimum` | 400 | `/control/active_power` (DR) | `\|delta_kw\| < min_dr_reduction_kw`|
 | `dr_reduction_exceeds_maximum` | 400 | `/control/active_power` (DR) | `\|delta_kw\| > max_dr_reduction_kw` |
 | `dr_duration_below_minimum` | 400 | `/control/active_power` (DR) | `end_time - start_time < min_dr_duration_minutes`（新規登録時のみ判定。後勝ちルールの分割で生じた生存ピースは対象外）|
-| `dr_cooldown_active` | 422 | `/control/active_power` (DR) | 新しい DR と登録済みの DR スケジュールの間隔が `min_dr_cooldown_minutes` 未満（今回の POST で上書き・分割・削除される既存スケジュールとは比較しない）|
+| `dr_cooldown_active` | 422 | `/control/active_power` (DR) | 新しい DR 指示と既存の DR 指示のスケジュールの間隔が `min_dr_cooldown_minutes` 未満（判定は、スケジュールの時刻だけで行う。今回の POST で上書き・分割・削除される既存スケジュールとは比較しない。新しい DR 指示と切れ目なく続く既存の DR 指示（前の `end_time` と次の `start_time` が同じ時刻）とも比較せず、ひと続きの DR の前後にある、切れ目のある DR とだけ比較する。FCR だけの指令（consumer 単機サイトでは DR 指示として扱う）も、DR 指示として連続に含める。§9.6.5 の回数の数え方での切れ目（`status: 9`、FCR だけの指令の時間など）は、判定には使わない。`components.length ≥ 2` のサイトで consumer component への配分条件として扱うクールダウンも、同じ扱いとする。[§9.4](#dr-指示の追加バリデーション)）|
 | `compound_breakdown_not_allowed` | 400 | `/control/active_power` | `sku != "compound"` で `compound_breakdown` 指定 |
 | `compound_breakdown_max_mismatch` | 400 | `/control/active_power` | `compound_breakdown.fcr_response_kw` がトップレベルの `fcr_response_kw` と不一致（トップレベルが未指定の場合を含む。`s-frr` / `frr` / `rr` の最大値と `\|delta_kw\|` の大小は、v2.4 から検証しない）|
-| `compound_breakdown_invalid_key` | 400 | `/control/active_power` | `compound_breakdown` のキーが `fcr_response_kw` / `s-frr` / `frr` / `rr` 以外、またはキー数 < 2 |
+| `compound_breakdown_invalid_key` | 400 | `/control/active_power` | `compound_breakdown` のキーが `fcr_response_kw` / `s-frr` / `frr` / `rr` 以外、またはキー数 < 2（一次と FCR 以外の 1 商品だけの複合で、内訳に `fcr_response_kw` キーを含めない場合を含む）|
 | `compound_breakdown_sign_mismatch` | 400 | `/control/active_power` | `compound_breakdown.fcr_response_kw` が 0 以下、または `compound_breakdown.{s-frr, frr, rr}` の符号が互いに不一致、または値が 0 |
 | `contracted_kw_not_allowed` | 400 | `/control/active_power` | `sku` が `s-frr` / `frr` / `rr` / `rr-fit` 以外、または `site_kw` の指令で `contracted_kw` 指定 |
 | `contracted_kw_must_be_nonzero` | 400 | `/control/active_power` | `contracted_kw` が 0 |
@@ -3514,7 +3547,7 @@ gantt
 複合商品（`compound`）の複合 ΔkW 約定量を、需給調整市場の定義（一次を含む全商品の ΔkW 約定量の最大値）に合わせます（VPP API v1.6 と同時改版）。主な変更は次のとおりです。
 
 - `fcr_response_kw` が `|delta_kw|` を超える指定（一次が最大の複合約定）を受け付けます。
-- `delta_kw` は約定量ではなく TSO の指令値（原則として約定量が上限）であることを明記しました。
+- 需給調整市場の SKU（`s-frr` / `frr` / `rr` / `rr-fit` / `compound`）では、`delta_kw` は約定量ではなく指令値（TSO の指令に基づき、アグリゲーターが本 API で渡す値。原則として約定量が上限）であることを明記しました。
 - `compound_breakdown` を ΔkW 約定量の内訳として扱います。
 - 単独の SKU の約定量を渡す `contracted_kw`（任意）を追加します。
 
@@ -3535,10 +3568,12 @@ gantt
 
 **(3) レスポンスの値・型と、動作が変わるもの**
 
+主なものは次のとおりです（全項目は #1〜#11）。
+
 - `dr_actual_reduction_kw` は、`baseline_kw - current_kw` の式どおりの値を返します（#10。v2.3 の §8 は 0 〜 `max_dr_reduction_kw` としていました。消費が基準を上回ると負値になります）。
 - `/measurements/energy` の `dr_delivered_kwh` は、計測欠損とサイトの `status: 9` の時間帯を集計から除くよう改めました（#11。v2.3 までは「0 として集計」としていたため、欠損・停止を含む DR では、返す値が v2.3 より小さくなります）。あわせて、評価の単位を定めました（UTC の 30 分コマごとに `max(0, ·)` を計算し、その合計を返します。同じコマの中の DR 指示の時間は、`schedule_id` が分かれていても合計して 1 回計算します。v2.3 では単位を規定していませんでした。DR の期間全体で 1 回だけ `max(0, ·)` を取る実装と比べると、受電量が基準を上回るコマがある DR では、返す値が大きくなることがあります）。
 - `dr_dispatched_count` / `dr_total_dispatched_minutes` の数え方を定めました（#11。切れ目なく続く DR 指示は `schedule_id` が分かれていても 1 回、時間は秒で合計して 60 で割り、小数点以下を切り捨てます。v2.3 では規定していませんでした）。`dr_dispatched_count` は、v2.3 の実装より小さい値になることがあります（上書きや分割で `schedule_id` が分かれた、切れ目なく続く DR を 1 回と数えるため）。サイトの `status: 9` などの切れ目がある場合は、1 つの指令が 2 回以上になり、v2.3 の実装より大きい値になることもあります。
-- `/measurements/active_power` の `actual_frequency` は、周波数を計測していないサイトと、取得できなかった時刻では `null` を返します（#11。型を `number|null` とし、OpenAPI YAML の required から外しました）。
+- `/measurements/active_power` の `actual_frequency` は、周波数を計測していないサイトと、取得できなかった時刻では `null` を返します（#11。型を `number|null` としました）。
 - 可用電力（`import_power_available` / `export_power_available`）のサイト全体の値は、component の合計（`status: 9` の component を除く）を連系点の上限で頭打ちにした値で、単機サイトも同じです。可用エネルギー（`import_energy_available` / `export_energy_available`）のサイト全体の値は、battery component の合計（`status: 9` の component を除く）です（#11。v2.3 では規定していませんでした）。
 - consumer 単機サイトへの FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`）では、`dr_active` を変えません（#10。v2.3 は「`1` になる場合あり（実装依存）」としていました）。DR 履行量・回数・時間にも含めません（#11）。
 - `components.length ≥ 2` のサイトの `negawatt-spot` 以外の SKU の指令は、consumer component の `dr_active` が 1 の時間だけを DR 発動時間帯とします（#11。v2.3 では規定していませんでした）。
@@ -3559,12 +3594,12 @@ gantt
 | # | 変更 |
 |---|------|
 | 5 | ・§4.2 / §7 / §7.4 / §8 / §9.4 / §9.5.1 / §9.5.2 / §9.9 / §10.1 / §10.5: `delta_kw` の説明を「市場約定量」「複合 ΔkW 約定量」から「指令値」に改めた（§4.2 の符号の表の見出しと「約定内容」の列も「指令値」「指令内容」に改めた）。<br>・需給調整市場の SKU では TSO の指令値で、ΔkW 約定量は原則としてその上限である（取引規程別冊（複合約定）第 33 条、別冊（二次調整力②）・（三次調整力①）第 35 条。`compound` では FCR 以外の商品に対する指令値）。<br>・§10.5 の暫定スケジュールは `delta_kw: 0.0` で登録するよう改めた（落札量で登録すると、指令を受ける前から落札量を出力するため）。<br>・§7.4 の内数の例の複合 ΔkW 約定量を、一次を含む全商品の最大値で計算するよう訂正し、本 API での表現（`delta_kw`・`fcr_response_kw`・`compound_breakdown` の分け方、一次が最大の約定の例）を追記。<br>・§7.4 の指令型の商品の応動レンジを `baseline_kw + delta_kw` に訂正し、クリップの対象（`baseline_kw` からの `delta_kw` の方向の変化量）を明記。<br>・§7.4 の内数の説明（「無効 ΔkW 約定量」の説明を、アセスメントⅠ・Ⅱとの関係の説明に置き換え）と、商品区分跨ぎの指令タイミング（出典と、商品ごとのタイミング）を取引規程に合わせて訂正。<br>・§10.5 に、指令の有効期間（指令量を 0 とみなす条件）、三次調整力②の指令方法、約定量の範囲を超える指令・逆向きの指令（余力活用に関する契約）、同じ SKU の複数約定と、単独発電機が三次調整力②を二次調整力②・三次調整力①と同じ提供期間に約定した場合は、約定量を合計して 1 つの指令として登録すること（§9.5.1 にも追記）、合計しない場合の扱い（二次調整力②と三次調整力①の同時約定は `compound`。三次調整力②と複合商品・一次調整力の同時約定は規定しない）、約定量として維持する容量は `baseline_kw` を起点に数えること、指令の形式（出力変化量指令・出力調整指令）を追記。<br>・§9.4 の登録時の連系点目標の判定は、`fcr_response_kw` が `\|delta_kw\|` を超える場合も `baseline_kw + delta_kw` で行うことを明記 |
-| 6 | §7 / §7.4 / §10.1 / §10.5: 二次調整力①（`s-frr`）は専用線オンラインで LFC 制御周期ごとに指令される商品であり、LFC 信号への追従は本 API の範囲外であることを明記（`sku: "s-frr"` の指令と `s-frr` を含む `compound` の指令は従来どおり受け付ける。LFC 信号は EMS が一般送配電事業者から直接受ける構成とし、その接続と応動は本仕様では規定しない）。`s-frr` の指令は約定の時間帯を登録し、`delta_kw` は通常 0.0 とする（約定量の指定は任意）|
+| 6 | §7 / §7.4 / §10.1 / §10.5: 二次調整力①（`s-frr`）は専用線オンラインで LFC 制御周期ごとに指令される商品であり、LFC 信号への追従は本 API の範囲外であることを明記（`sku: "s-frr"` の指令と `s-frr` を含む `compound` の指令は従来どおり受け付ける。専用線の接続と応動は本仕様では規定しない）。`s-frr` の指令は約定の時間帯を登録する（約定量の指定は任意）。`delta_kw` は、アグリゲーターが本 API で渡す指令値で、LFC 信号を設備が専用線で一般送配電事業者から直接受ける構成では、二次調整力①の分は含まれず（`sku: "s-frr"` の指令と、FCR 以外の商品が `s-frr` だけの `compound` の指令では、通常 0.0 のまま）、アグリゲーターが二次調整力①の分を含む指令値を渡す場合は含める（どちらになるかは、属地エリアの一般送配電事業者との協議で決まる指令方法による）。約定量の内訳（`compound_breakdown`）と複合 ΔkW 約定量には、どの場合も二次調整力①を含める |
 | 7 | 冒頭 / §1: 組み合わせる VPP API の版を v1.6 に更新 |
 | 8 | §10.4: FCR の応動レンジのうち、リソースの定格を超える側は EMS が定格でクリップすることを明記し、基準を充電側に置いて上げ方向の幅を定格の 2 倍まで取る入札の例（`baseline_kw: 2000.0`、`fcr_response_kw: 4000.0`）を追記 |
 | 9 | ・§7.4 / §9.4 / §10.1 / §10.4 / §10.5 / §11 / 付録 B / OpenAPI YAML: 内訳の `fcr_response_kw` キーは、トップレベルの `fcr_response_kw` が未指定の場合も不一致（400 `compound_breakdown_max_mismatch`）とし、値が 0 以下の場合は `compound_breakdown_sign_mismatch` を先に返すことを明記。<br>・§7.4 のクリップの上限を表に整理し、FCR の応動は指令値の水準（`baseline_kw + delta_kw`）を中心に重なることを明記。<br>・§10.1 に `compound` の行を追加。<br>・§10.4 の応動レンジは、定格のほか連系点の制約を超える側も実行時にクリップし、登録時にはエラーにしないことを明記。<br>・§10.5 に、EMS は `start_time` から出力を変え始めること（到達時刻に間に合わせる場合は `start_time` を前にする）、三次調整力②の到達時刻の扱い、`end_time` が 24 時間を超える場合の分割、約定量を合計して `contracted_kw` に指定するのは `s-frr` / `frr` / `rr` / `rr-fit` の複数約定であること、`fcr` の複数約定は `fcr_response_kw` に合計を指定すること、`compound` の複数約定の約定量の渡し方は規定しないこと、FCR を含む `compound` では約定と逆の向きに `fcr_response_kw` 分の応動幅を保つことを追記。<br>・付録 B（サンプル集）に、暫定スケジュールの登録と指令による上書き、`contracted_kw`、一次が最大の `compound`、追加したエラーの例を加え、二次調整力②・三次調整力①の例を指令値を登録する流れに合わせた。<br>・OpenAPI YAML の `CompoundBreakdown` に、キーの種類・2 キー以上・`fcr_response_kw` > 0 の制約を、`contracted_kw` に 0 以外の制約を追加。<br>・§4.2 / §10.5 に、約定量（`contracted_kw`、内訳の `s-frr` / `frr` / `rr`）の符号は制限せず、正値（下げ方向の約定量）も受け付けることを明記 |
-| 10 | ・全体の見直しによる訂正・明確化。<br>・§2 / §9.1 / §11: `/auth/refresh` も Refresh Token の期限切れ・無効化で 498（`token_expired`）を返すことに統一し、§9.1 に 429 を追加。<br>・§3.1: `not_supported` の対象は単機サイトであることを明確化。<br>・§3.6: 計測点の表の見出しと記述を訂正。<br>・§4.2: FCR の応動レンジに、`compound` の指令中は指令値の水準が中心になることを注記。<br>・§5.1 / §9.6.2 / §11: `Idempotency-Key` は `POST /baseline` にも適用する（OpenAPI YAML と一致させた）。<br>・§8.1: `contracted_kw` の適用条件を §9.4 と一致させた。<br>・§8.6 / §9.2: `dr_actual_reduction_kw` は式どおりの値（負値あり）とし、範囲の制限を外した。<br>・§8.8: `incentive_type` / `connection_type` は API で返さないことを注記。<br>・§9.5.1: ケース 3 の図の時間を訂正（15:00 から 3 時間）。<br>・§9.5.2 / §9.7: 内訳の説明から「内数ロジック」を削除。<br>・§9.7: 計測欠損の時刻はレコードごと含めない（`current_kw` は `null` にならない。YAML も一致させた）。<br>・§10 冒頭: 二次調整力①の LFC 信号と出力制御指令は TSO から EMS制御装置へ直接届くことを、説明・図・表に反映。<br>・需給調整市場の運営機関の表記を EPRX に訂正。<br>・§10.1 / §10.4: `fcr_response_kw` に指定する値を「一次の ΔkW 約定量」に統一し、consumer の FCR 応動では `dr_active` を変えないと定めた。<br>・§10.3: 後勝ちルールの説明を SKU を問わない現行の規定に合わせた。<br>・§10.5: consumer 単機サイトでは、暫定スケジュールへの上書きが DR 指示のチェックを受けることを注記。<br>・§10.6: 非応動時の `dr_actual_reduction_kw` を `null` に訂正。<br>・付録 A: v2.4 での変更を追記。<br>・OpenAPI YAML: `Component` に `fuel_type` を追加、応答コード（403 / 404 / 429 / 503）を §11 の「全般」に合わせて補い、内訳の `s-frr` / `frr` / `rr` に 0 以外の制約を追加。<br>・表記の統一（`delta_kw: 0.0` など）|
-| 11 | 全体の見直しによる追記・整理。<br>・**新しく定めた仕様（判定順）**: §9.4 にバリデーションの判定順を追加した（認証・権限 → `managed_by_vpp` → `Idempotency-Key` → `invalid_parameter` → `sku_not_marketable` → 指令項目の組み合わせ → `compound_breakdown_*` / `contracted_kw_*` → `not_supported` → DR 指示のチェック → `reverse_power_flow_forbidden` → `schedule_split_too_narrow`）。consumer 単機サイトへの `site_kw` 指令で `/baseline` が未登録の場合は `baseline_not_configured` を返す。<br>・**新しく定めた仕様（`fcr_capable: false` と `fcr_response_kw`）**: §9.4 / §10.4 / §11: `fcr_capable: false` のサイトで `sku: "compound"` に `fcr_response_kw` を指定した場合は 400 `fcr_response_kw_not_allowed`。<br>・**新しく定めた仕様（受電側の上限）**: §9.4: 連系点目標が `site_import_max_kw` を超える指令は、登録時には拒否せず、実行時にクリップする。<br>・**新しく定めた仕様（`/baseline`）**: §8.4 / §9.6.3 / §9.6.4 / §11: `POST /baseline` は全件を検証してから登録する（1 件でも不正なら全体を拒否）。同じリクエスト内の重複スロット、保管期間（過去 12 か月・未来 90 日）の外のスロット、ボディとパスの `ems_id` の不一致は 400 `invalid_parameter`。`GET /baseline` の保管期間外の 404 の `error_type` は `data_not_available`、`start_time` ≥ `end_time` は 400 `invalid_parameter`。<br>・**新しく定めた仕様（`/serviceplan` の `start_time`）**: §9.9: 30 分境界でない値は、その時刻を含む 30 分コマの開始時刻に切り捨てる。指定できる範囲は過去 30 日〜未来 90 日で、範囲外は 400 `invalid_parameter`（範囲の判定は、切り捨ての後の値で行う。このため、下限の近くの値は、切り捨てで範囲外（400）になることがある。§8.9 に範囲の表を追加）。<br>・**新しく定めた仕様（DR 履行量）**: §8.7 / §9.6.5 / §9.8: `dr_delivered_kwh` は、計測欠損とサイトの `status: 9` の時間帯を集計から除く（`import_kwh` などほかの量の「0 として集計」は変えない。`status: 9` はサイトの `status` で判定し、一部の component だけが停止している時間は除かない）。評価の単位は、UTC の 30 分コマとする（30 分コマごとに max(0, `/baseline` の登録値 × そのコマの中で DR 指示を実行した時間 − その時間の受電量) を計算して合計する。後勝ちの上書きや時間帯指定の DELETE で `schedule_id` が分かれても、同じコマの中の DR 指示の時間はまとめて 1 回計算する。DR がコマの一部だけにかかる場合は、実行した時間（h）を `baseline_kw` に掛ける。DELETE による打ち切りはその一例）。`interval_seconds` 省略時の値はコマ別の `data[]` の合計と一致し、`3600` / `86400` のレコードは含まれる 30 分コマの値の合計（`start_time` が 30 分境界でない取得では一致しないことがある。kWh は小数第 1 位に丸めるため、全 kWh フィールドで、省略時の値と `Σ data[]` は丸めの分だけずれることがある）。計測欠損の時間帯は、瞬時電力履歴でレコードが欠けている時間（1 秒単位）とし、除外の有無は `/measurements/active_power` で確認する（瞬時電力履歴の保管は 60 日なので、それより前の期間は確認できない）。実行時点（各 30 分スロットの開始時刻。DR の最初のスロットは DR の開始時刻）で `/baseline` が未登録のスロットは、受電量側も含めて集計から除く。consumer 単機サイトへの FCR の指令（`dr_active` を変えない指令）は、DR 履行量・回数・時間に含めない。`components.length ≥ 2` のサイトの DR 発動時間帯は、`negawatt-spot` の指令では、配分先を問わず、指令を実行した全期間、ほかの SKU の指令では、consumer component の `dr_active` が 1 の時間だけとする。<br>・**新しく定めた仕様（DR の回数・時間）**: §8.7 / §9.6.5 / §9.8 / §10.6: `dr_dispatched_count` は、取得期間内に実行した時間がある DR を数え、切れ目なく続く DR 指示は、`schedule_id` が分かれていても 1 回とする（前の DR 指示の `end_time` と次の DR 指示の `start_time` が同じ時刻なら連続。間に DR 指示でない時間があれば別の回。サイトの `status: 9` の時間、consumer 単機サイトの FCR だけの指令（`sku: "fcr"`、または FCR を含む `compound` の `delta_kw: 0.0`）の時間、`components.length ≥ 2` のサイトの `negawatt-spot` 以外の SKU の指令で consumer component の `dr_active` が 0 の時間も、切れ目になる。DR の途中でサイトが `status: 9` になって復帰した場合と、1 つの指令の中で `dr_active` が 1 → 0 → 1 と変わった場合は 2 回）。`dr_total_dispatched_minutes` は、DR 指示を実行した時間を秒で合計し、60 で割って小数点以下を切り捨てる。どちらも、サイトの `status: 9` で実行されなかった DR とその時間を含めず、計測欠損の時間と `/baseline` が未登録の時間は、DR を実行していれば含める（§10.6 と図の表記もそろえた）。<br>・**新しく定めた仕様（ベースラインのロックの対象）**: §9.6.3 / §11: `baseline_locked_after_dr` の対象は、DR の実行が開始済みのスロットで、対象は実行した DR だけとし、consumer 単機サイトへの DR 指示（FCR の指令を含む）、`components.length ≥ 2` のサイトの、実行した `negawatt-spot` の指令（配分先を問わない）、`components.length ≥ 2` のサイトで consumer component に削減を配分したほかの SKU の指令とする。`delta_kw: 0.0` の指令（FCR を含む `compound` を除く。応動量 0 の指令で、DR 指示ではない）と、サイトの `status: 9` などで実行されなかった指令のスロットは、ロックしない。ロックの対象は DR 履行量の対象より広い（consumer 単機サイトの FCR の指令はロックするが、DR 履行量・回数・時間には含めない）。<br>・**新しく定めた仕様（冪等性）**: §2 / §5.1 / §9.4 / §9.6.3 / §11: `Idempotency-Key` で保存するのは成功した 200 のレスポンスだけとし、保存済みのレスポンスがないキー（それまでのリクエストがエラー（4xx / 5xx）だったキーを含む）の再送は、あらためて判定する。キーの先頭と末尾は空白以外とする（空白だけの値は不可）。形式の検証（400 `invalid_parameter`）は、判定順の 3 段目の照合の前に行う。「同一リクエスト本文」は、JSON として解釈した値で比較する（キーの順序・空白の違いは同じとみなす。数値は値として比較し、`1500` と `1500.0` は同じ）。同じキーのリクエストを処理している間に届いた同じキーのリクエストは、409 `idempotency_conflict` を返す（§9.4 と §9.6.3 の判定順の 3 段目にも記載）。<br>・**新しく定めた仕様（DELETE と `/baseline` の判定順）**: §9.5.3 に DELETE の判定順（認証・権限 → `managed_by_vpp` → `invalid_parameter` → `schedule_not_found` → `schedule_not_deletable`）、§9.6.3 に `POST /baseline` の判定順（認証・権限 → `baseline_not_applicable` → `Idempotency-Key` → リクエスト全体の形式（`invalid_parameter` / `baseline_bulk_too_large`。空配列は `invalid_parameter`）→ 各要素を配列の順に `baseline_unaligned` → `invalid_parameter` → `baseline_out_of_range` → `baseline_locked_after_dr`）を追加した。`POST /baseline` の 4 段目（リクエスト全体の形式）は、記載した順（`invalid_parameter` → `baseline_bulk_too_large`）に判定する。§11 の末尾の注記に、3 つの判定順へのリンクをそろえた。<br>・**新しく定めた仕様（可用電力）**: §8.6 / §9.2: サイト全体の `import_power_available` / `export_power_available` は、component の可用電力の合計を連系点の上限（`site_import_max_kw` / `site_export_max_kw`）で頭打ちにした値（単機サイトでも連系点の上限で頭打ちにする。`status: 9` の component は合計に含めない）。可用エネルギー（`import_energy_available` / `export_energy_available`）のサイト全体の値は、battery component の合計（`status: 9` の component は合計に含めない）。<br>・**新しく定めた仕様（`actual_frequency`）**: §8.6 / §9.7 / OpenAPI YAML: 周波数を計測していないサイトと、取得できなかった時刻では `null` を返す（型は `number\|null`。OpenAPI YAML は nullable とし、`ActivePowerDataPoint` の required から外した）。<br>・**新しく定めた仕様（その他）**: §9.5.2: `start_time_from` が `start_time_to` より後の場合は 400 `invalid_parameter`。<br>・**追記**: §9.4 に `POST /control/active_power` のレスポンスの項目表を追加。§9.5.2 / §9.6.3 / §9.6.4 / §9.7 / §9.8 / §9.9 のレスポンス表に型の列とトップレベル項目の表を追加し（§9.7 は型と単位を分離）、§9.5.3 の DELETE のレスポンス表に `ems_id` / `message` / `timestamp` を追加。§8.1: `baseline_kw` の省略時は 0。§8.3.1: 時系列ポイント数の上限（44,640 件、410 `data_points_exceeded`）と `period_too_long`。§8.4: `/baseline` の保管期間と GET の最大 7 日。§8.5: `fuel_type`。§8.7 / §9.8: `dr_dispatched_count` / `dr_total_dispatched_minutes` はレスポンスのトップレベルだけに返し、`dr_dispatched_count` は `delta_kw: 0.0` の指令を数えない。§9.2 / §9.7: `dispatched_delta_kw` は `status: 9` の間 `null`。§9.7: 達成度を算出しない条件（§9.2 と同じ）。§9.8: `components[]` 内の generator の `export_kwh` は発電量であること。§10.2: generator の `baseline_kw`。§10.7: FIT 区分の generator 単機サイトと VPP に登録中の EMS への指令のエラー。§11: HTTP コード表の 404 にスケジュールの DELETE、410 に `/baseline` GET と `data_points_exceeded` を追加。§9.1: `/auth/refresh` のエラーに 503 を追加（OpenAPI YAML にも追加）。OpenAPI YAML: 応答値の範囲（`current_kw`、可用電力・可用エネルギー、`dr_target_reduction_kw`、`irradiance_w_m2`、`actual_frequency`）を §8.6 に合わせて追加し、常に返す数値（`POST /control/active_power` のレスポンスとスケジュール要素の `baseline_kw`、瞬時電力履歴のサイトレベルの `current_kw` / `baseline_kw`）を required に追加、`StatusResponse` の required と properties を 1 つのスキーマにまとめた（受理する JSON は変わらない）。<br>・**訂正**: §3.3: サイト分類表の `compound` の列を需給調整の列に合わせ、単独需要家の JEPX の列を「✗」に訂正。§7.3: hydro の `frr` に「調整可能型」を注記。§7.4: 内数の例の変化速度を 2,000 kW/分に訂正。§9.2: 計測値だけが古い場合の `status` は 0 であることを明確化し、使っていない凡例を削除、`/status` の `dr_active` の型を `integer\|null` に訂正。§9.3: 構造例の `site_import_max_kw` を 2000.0 に訂正。§9.5.1: 表の「同一期間」を「期間が重なる」に訂正。§9.5.2: スケジュールの `baseline_kw` の説明を「指令のベースライン電力」に訂正。§9.8: 「最小 60 秒間隔で集計」を「最小取得期間 60 秒」に、`balancing_responsible` をサイトのフラグとして記述するよう訂正。§9.9: 適用列に残っていた component 指定の指令の記述を削除。§10.2: 「開始時刻に自動配信」を「開始時刻に自動実行」に訂正。§10.8: 図の「深夜」を「夜間」に訂正。§10.5: 商品別の表の `rr` / `rr-fit` の対応リソースを §7.3 に合わせ、hydro を「調整可能型 hydro」に訂正。<br>・**用語・表記**: 「GC 型」「GC 指令」を「指令型（TSO の指令に従って出力を変える商品）」「TSO の指令」に統一（§7.4 / §9.5.1 / §10.1 / §10.5）。SKU の表記（`jepx-da` など小文字）、`delta_kw: 500.0`、「EMS制御装置」「EMS運用担当」「EMS運用台帳」、節参照のリンクを統一。段落の直後に続く箇条書きの前に空行を入れた（表示の崩れの防止）。<br>・**整理**: §7 / §7.4 / §9.4 / §9.5.3 / §9.6.5 / §10.5 / §12 の長い段落を箇条書きに分けた（内容は変えていない）|
+| 10 | ・全体の見直しによる訂正・明確化。<br>・§2 / §9.1 / §11: `/auth/refresh` も Refresh Token の期限切れ・無効化で 498（`token_expired`）を返すことに統一し、§9.1 に 429 を追加。<br>・§3.1: `not_supported` の対象は単機サイトであることを明確化。<br>・§3.6: 計測点の表の見出しと記述を訂正。<br>・§4.2: FCR の応動レンジに、`compound` の指令中は指令値の水準が中心になることを注記。<br>・§5.1 / §9.6.2 / §11: `Idempotency-Key` は `POST /baseline` にも適用する（OpenAPI YAML と一致させた）。<br>・§8.1: `contracted_kw` の適用条件を §9.4 と一致させた。<br>・§8.6 / §9.2: `dr_actual_reduction_kw` は式どおりの値（負値あり）とし、範囲の制限を外した。<br>・§8.8: `incentive_type` / `connection_type` は API で返さないことを注記。<br>・§9.5.1: ケース 3 の図の時間を訂正（15:00 から 3 時間）。<br>・§9.5.2 / §9.7: 内訳の説明から「内数ロジック」を削除。<br>・§9.7: 計測欠損の時刻はレコードごと含めない（サイトレベルの `current_kw` / `delta_kw` は `null` にならない。サイトの値はあるが、一部の component だけ計測欠損の場合は、その component の `current_kw` / `delta_kw` を `null` で返す。YAML も一致させた）。<br>・§10 冒頭: 二次調整力①の LFC 信号（設備が専用線で直接受ける構成では）と出力制御指令は TSO から EMS制御装置へ直接届くことを、説明・図・表に反映。<br>・需給調整市場の運営機関の表記を EPRX に訂正。<br>・§10.1 / §10.4: `fcr_response_kw` に指定する値を「一次の ΔkW 約定量」に統一し、consumer の FCR 応動では `dr_active` を変えないと定めた。<br>・§10.3: 後勝ちルールの説明を SKU を問わない現行の規定に合わせた。<br>・§10.5: consumer 単機サイトでは、暫定スケジュールへの上書きが DR 指示のチェックを受けることを注記。<br>・§10.6: 非応動時の `dr_actual_reduction_kw` を `null` に訂正。<br>・付録 A: v2.4 での変更を追記。<br>・OpenAPI YAML: `Component` に `fuel_type` を追加、応答コード（403 / 404 / 429 / 503）を §11 の「全般」に合わせて補い、内訳の `s-frr` / `frr` / `rr` に 0 以外の制約を追加。<br>・表記の統一（`delta_kw: 0.0` など）|
+| 11 | 全体の見直しによる追記・整理。<br>・**新しく定めた仕様（判定順）**: §9.4 にバリデーションの判定順を追加した（認証・権限 → `managed_by_vpp` → `Idempotency-Key` → `invalid_parameter` → `sku_not_marketable` → 指令項目の組み合わせ → `compound_breakdown_*` / `contracted_kw_*` → `not_supported` → DR 指示のチェック → `reverse_power_flow_forbidden` → `schedule_split_too_narrow`）。consumer 単機サイトへの `site_kw` 指令で `/baseline` が未登録の場合は `baseline_not_configured` を返す。<br>・**新しく定めた仕様（`fcr_capable: false` と `fcr_response_kw`）**: §9.4 / §10.4 / §11: `fcr_capable: false` のサイトで `sku: "compound"` に `fcr_response_kw` を指定した場合は 400 `fcr_response_kw_not_allowed`。<br>・**新しく定めた仕様（受電側の上限）**: §9.4: 連系点目標が `site_import_max_kw` を超える指令は、登録時には拒否せず、実行時にクリップする。<br>・**新しく定めた仕様（`/baseline`）**: §8.4 / §9.6.3 / §9.6.4 / §11: `POST /baseline` は全件を検証してから登録する（1 件でも不正なら全体を拒否）。同じリクエスト内の重複スロット、保管期間（過去 12 か月・未来 90 日）の外のスロット、ボディとパスの `ems_id` の不一致は 400 `invalid_parameter`。`GET /baseline` の保管期間外の 404 の `error_type` は `data_not_available`、`start_time` ≥ `end_time` は 400 `invalid_parameter`。<br>・**新しく定めた仕様（`/serviceplan` の `start_time`）**: §9.9: 30 分境界でない値は、その時刻を含む 30 分コマの開始時刻に切り捨てる。指定できる範囲は過去 30 日〜未来 90 日で、範囲外は 400 `invalid_parameter`（範囲の判定は、切り捨ての後の値で行う。このため、下限の近くの値は、切り捨てで範囲外（400）になることがある。§8.9 に範囲の表を追加）。<br>・**新しく定めた仕様（DR 履行量）**: §8.7 / §9.6.5 / §9.8: `dr_delivered_kwh` は、計測欠損とサイトの `status: 9` の時間帯を集計から除く（`import_kwh` などほかの量の「0 として集計」は変えない。`status: 9` はサイトの `status` で判定し、一部の component だけが停止している時間は除かない）。評価の単位は、UTC の 30 分コマとする（30 分コマごとに max(0, `/baseline` の登録値 × そのコマの中で DR 指示を実行した時間 − その時間の受電量) を計算して合計する。後勝ちの上書きや時間帯指定の DELETE で `schedule_id` が分かれても、同じコマの中の DR 指示の時間はまとめて 1 回計算する。DR がコマの一部だけにかかる場合は、実行した時間（h）を `baseline_kw` に掛ける。DELETE による打ち切りはその一例）。`interval_seconds` 省略時の値はコマ別の `data[]` の合計と一致し、`3600` / `86400` のレコードは含まれる 30 分コマの値の合計（`start_time` が 30 分境界でない取得では一致しないことがある。kWh は小数第 1 位に丸めるため、全 kWh フィールドで、省略時の値と `Σ data[]` は丸めの分だけずれることがある）。計測欠損の時間帯は、瞬時電力履歴でレコードが欠けている時間（1 秒単位）とし、除外の有無は `/measurements/active_power` で確認する（瞬時電力履歴の保管は 60 日なので、それより前の期間は確認できない）。実行時点（各 30 分スロットの開始時刻。DR の最初のスロットは DR の開始時刻）で `/baseline` が未登録のスロットは、受電量側も含めて集計から除く。consumer 単機サイトへの FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`。`dr_active` を変えない指令）は、DR 履行量・回数・時間に含めない。`components.length ≥ 2` のサイトの DR 発動時間帯は、`negawatt-spot` の指令では、配分先を問わず、指令を実行した全期間、ほかの SKU の指令では、consumer component の `dr_active` が 1 の時間だけとする。<br>・**新しく定めた仕様（DR の回数・時間）**: §8.7 / §9.6.5 / §9.8 / §10.6: `dr_dispatched_count` は、取得期間内に実行した時間がある DR を数え、切れ目なく続く DR 指示は、`schedule_id` が分かれていても 1 回とする（前の DR 指示の `end_time` と次の DR 指示の `start_time` が同じ時刻なら連続。間に DR 指示でない時間があれば別の回。サイトの `status: 9` の時間、consumer 単機サイトの FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`）の時間、`components.length ≥ 2` のサイトの `negawatt-spot` 以外の SKU の指令で consumer component の `dr_active` が 0 の時間、`components.length ≥ 2` のサイトの `negawatt-spot` で全 component が `skipped_incompatible` の時間も、切れ目になる。DR の途中でサイトが `status: 9` になって復帰した場合と、1 つの指令の中で `dr_active` が 1 → 0 → 1 と変わった場合は 2 回）。`dr_total_dispatched_minutes` は、DR 指示を実行した時間を秒で合計し、60 で割って小数点以下を切り捨てる。どちらも、サイトの `status: 9` で実行されなかった DR とその時間を含めず、計測欠損の時間と `/baseline` が未登録の時間は、DR を実行していれば含める（§10.6 と図の表記もそろえた）。<br>・**新しく定めた仕様（ベースラインのロックの対象）**: §9.6.3 / §11: `baseline_locked_after_dr` の対象は、DR の実行が開始済みのスロットで、対象は実行した DR だけとし、consumer 単機サイトへの DR 指示（FCR だけの指令を含む）、`components.length ≥ 2` のサイトの、実行した `negawatt-spot` の指令（配分先を問わない）、`components.length ≥ 2` のサイトで consumer component に削減を配分したほかの SKU の指令とする。`delta_kw: 0.0` の指令（FCR を含む `compound` を除く。応動量 0 の指令で、DR 指示ではない）と、サイトの `status: 9` などで実行されなかった指令のスロットは、ロックしない。ロックの対象は DR 履行量の対象より広い（consumer 単機サイトの FCR だけの指令はロックするが、DR 履行量・回数・時間には含めない）。<br>・**新しく定めた仕様（冪等性）**: §2 / §5.1 / §9.4 / §9.6.3 / §11: `Idempotency-Key` で保存するのは成功した 200 のレスポンスだけとし、保存済みのレスポンスがないキー（それまでのリクエストがエラー（4xx / 5xx）だったキーを含む）の再送は、あらためて判定する。キーの先頭と末尾は空白以外とする（空白だけの値は不可）。形式の検証（400 `invalid_parameter`）は、判定順の 3 段目の照合の前に行う。「同一リクエスト本文」は、JSON として解釈した値で比較する（キーの順序・空白の違いは同じとみなす。数値は値として比較し、`1500` と `1500.0` は同じ。リクエストの表で「`null` は未指定と同じ扱い」としている項目（`sku` / `compound_breakdown` / `contracted_kw`）は、`null` と省略を同じ内容とみなす。既定値のある項目（`baseline_kw` の省略 = 0）の省略と、既定値の明示（`0.0`）も、同じ内容とみなす）。同じキーのリクエストを処理している間に届いた同じキーのリクエストは、409 `idempotency_conflict` を返す（§9.4 と §9.6.3 の判定順の 3 段目にも記載）。<br>・**新しく定めた仕様（DELETE と `/baseline` の判定順）**: §9.5.3 に DELETE の判定順（認証・権限 → `managed_by_vpp` → `invalid_parameter` → `schedule_not_found` → `schedule_not_deletable`）、§9.6.3 に `POST /baseline` の判定順（認証・権限 → `baseline_not_applicable` → `Idempotency-Key` → リクエスト全体の形式（`invalid_parameter` / `baseline_bulk_too_large`。空配列は `invalid_parameter`）→ 各要素を配列の順に `baseline_unaligned` → `invalid_parameter` → `baseline_out_of_range` → `baseline_locked_after_dr`）を追加した。`POST /baseline` の 4 段目（リクエスト全体の形式）は、記載した順（`invalid_parameter` → `baseline_bulk_too_large`）に判定する。§11 の末尾の注記に、3 つの判定順へのリンクをそろえた。<br>・**新しく定めた仕様（可用電力）**: §8.6 / §9.2: サイト全体の `import_power_available` / `export_power_available` は、component の可用電力の合計を連系点の上限（`site_import_max_kw` / `site_export_max_kw`）で頭打ちにした値（単機サイトでも連系点の上限で頭打ちにする。`status: 9` の component は合計に含めない）。可用エネルギー（`import_energy_available` / `export_energy_available`）のサイト全体の値は、battery component の合計（`status: 9` の component は合計に含めない）。<br>・**新しく定めた仕様（`actual_frequency`）**: §8.6 / §9.7 / OpenAPI YAML: 周波数を計測していないサイトと、取得できなかった時刻では `null` を返す（型は `number\|null`。OpenAPI YAML は nullable とした）。<br>・**新しく定めた仕様（その他）**: §9.5.2: `start_time_from` が `start_time_to` より後の場合は 400 `invalid_parameter`。<br>・**追記**: §9.4 に `POST /control/active_power` のレスポンスの項目表を追加。§9.5.2 / §9.6.3 / §9.6.4 / §9.7 / §9.8 / §9.9 のレスポンス表に型の列とトップレベル項目の表を追加し（§9.7 は型と単位を分離）、§9.5.3 の DELETE のレスポンス表に `ems_id` / `message` / `timestamp` を追加。§8.1: `baseline_kw` の省略時は 0。§8.3.1: 時系列ポイント数の上限（44,640 件、410 `data_points_exceeded`）と `period_too_long`。§8.4: `/baseline` の保管期間と GET の最大 7 日。§8.5: `fuel_type`。§8.7 / §9.8: `dr_dispatched_count` / `dr_total_dispatched_minutes` はレスポンスのトップレベルだけに返し、`dr_dispatched_count` は `delta_kw: 0.0` の指令を数えない。§9.2 / §9.7: `dispatched_delta_kw` は `status: 9` の間 `null`。§9.7: 達成度を算出しない条件（§9.2 と同じ）。§9.8: `components[]` 内の generator の `export_kwh` は発電量であること。§10.2: generator の `baseline_kw`。§10.7: FIT 区分の generator 単機サイトと VPP に登録中の EMS への指令のエラー。§11: HTTP コード表の 404 にスケジュールの DELETE、410 に `/baseline` GET と `data_points_exceeded` を追加。§9.1: `/auth/refresh` のエラーに 503 を追加（OpenAPI YAML にも追加）。OpenAPI YAML: 応答値の範囲（`current_kw`、可用電力・可用エネルギー、`dr_target_reduction_kw`、`irradiance_w_m2`、`actual_frequency`）を §8.6 に合わせて追加し、常に返す数値（`POST /control/active_power` のレスポンスとスケジュール要素の `baseline_kw`、瞬時電力履歴のサイトレベルの `current_kw` / `baseline_kw`）を required に追加、`StatusResponse` の required と properties を 1 つのスキーマにまとめた（受理する JSON は変わらない）。<br>・**訂正**: §3.3: サイト分類表の `compound` の列を需給調整の列に合わせ、単独需要家の JEPX の列を「✗」に訂正。§7.3: hydro の `frr` に「調整可能型」を注記。§7.4: 内数の例のリソース能力の行を、蓄電池の例に訂正（出力変化速度の記述は、一次の約定量と合わないため外した）。§9.2: 計測値だけが古い場合の `status` は 0 であることを明確化し、使っていない凡例を削除、`/status` の `dr_active` の型を `integer\|null` に訂正。§9.3: 構造例の `site_import_max_kw` を 2000.0 に訂正。§9.5.1: 表の「同一期間」を「期間が重なる」に訂正。§9.5.2: スケジュールの `baseline_kw` の説明を「指令のベースライン電力」に訂正。§9.8: 「最小 60 秒間隔で集計」を「最小取得期間 60 秒」に、`balancing_responsible` をサイトのフラグとして記述するよう訂正。§9.9: 適用列に残っていた component 指定の指令の記述を削除。§10.2: 「開始時刻に自動配信」を「開始時刻に自動実行」に訂正。§10.8: 図の「深夜」を「夜間」に訂正。§10.5: 商品別の表の `rr` / `rr-fit` の対応リソースを §7.3 に合わせ、hydro を「調整可能型 hydro」に訂正。<br>・**用語・表記**: 「GC 型」「GC 指令」を「指令型（TSO の指令に従って出力を変える商品）」「TSO の指令」に統一（§7.4 / §9.5.1 / §10.1 / §10.5）。SKU の表記（`jepx-da` など小文字）、`delta_kw: 500.0`、「EMS制御装置」「EMS運用担当」「EMS運用台帳」、節参照のリンクを統一。段落の直後に続く箇条書きの前に空行を入れた（表示の崩れの防止）。<br>・**整理**: §7 / §7.4 / §9.4 / §9.5.3 / §9.6.5 / §10.5 / §12 の長い段落を箇条書きに分けた（内容は変えていない）。<br>・**全量レビューによる追記・訂正**: §1: 本 API の位置づけ（アグリゲーター向けの API で、主な用途は、アグリゲーターからの指令の受け渡し（需給調整市場の指令値、JEPX の約定に基づく充放電・発電の計画、DR 指示）、需給調整市場の約定量の受け渡し、アセスメント・精算に必要な実績の提供。TSO からアグリゲーターや設備への指令の伝達方法は範囲外）を追記。§7.4 / §9.4 / §11: 一次と FCR 以外の 1 商品だけの複合で内訳を渡す場合は、`fcr_response_kw` キーも含めることを明記（含めないとキー数が 1 になり、400 `compound_breakdown_invalid_key`）。§9.4: 判定順の 4 段目に、`compound_breakdown` がオブジェクトでない場合と、値の型・範囲・小数の桁の不正は 400 `invalid_parameter` であることを明記。§9.4 / §10.5 / §11: クールダウンは、新しい DR 指示と切れ目なく続く既存の DR 指示（前の `end_time` と次の `start_time` が同じ時刻）とは間隔を比較しない。§8.7 / §9.6.5 / §9.8 / §10.6: 回数の切れ目に、`components.length ≥ 2` のサイトの `negawatt-spot` で全 component が `skipped_incompatible` の時間を追記（DR 発動時間帯の定義で除いていたもの）。§9.7 / OpenAPI YAML: サイトの値はあるが、一部の component だけ計測欠損の場合は、その component の `current_kw` / `delta_kw` を `null` で返す（サイトレベルの `current_kw` / `delta_kw` は number）。§3.5 / §9.3 / §9.8: `balancing_responsible` は、FIP の電源と、計画値同時同量の責任を負う non_subsidized の電源で `true`（non_subsidized は契約による）にそろえた。§9.8: 抑制量の式の `actual_kw` の定義を訂正（絶対値を二重に取らない）。§11: `precondition_missing` は予約（現行版ではどの API も返さない）、`not_supported` の HTTP コードを 400 / 404 から 400 に訂正。§9.1: `/auth/refresh` の 403 の説明を訂正。§9.6.3 / 付録 B: `POST /baseline` のレスポンスの例に `method_note` を追加。§3.3: サイト分類表の注記に、現行の需給調整市場の商品の ΔkW は上げ方向だけであることを追記。§7.3: hydro の `rr` / `rr-fit` に「調整可能型」を注記。§10.1: `compound` の応動方式を「FCR は自動応動、`frr` / `rr` は指令型、`s-frr` は LFC 型」に訂正。§10.8: 図の需給調整市場の商品の時間帯を 3 時間ブロックに訂正。OpenAPI YAML: 422 のレスポンス名を `PreconditionFailed` から `UnprocessableEntity` に改名、`CompoundBreakdown` の `additionalProperties` を `false` に変更（受理する JSON は変わらない）、レスポンスの `interval_seconds` に enum を追加。<br>・**全量レビューによる追記・訂正（2）**: §9.5.3: 時間帯指定の DELETE の `end_time` の上限を、現在時刻 + 90 日 から 現在時刻 + 90 日 + 24 時間 に広げた。§9.6.4: `GET /baseline` の未来側（現在時刻 + 90 日 より後）は、200 で空配列を返す。§9.4 / §8.7 / §9.8 / §10.5 / §11: クールダウンの判定は、スケジュールの時刻だけで行う（FCR だけの指令（consumer 単機サイトでは DR 指示として扱う）も、DR 指示として連続に含める。§9.6.5 の回数の数え方での切れ目（`status: 9`、FCR だけの指令の時間など）は、判定には使わない。`components.length ≥ 2` のサイトで consumer component への配分条件として扱うクールダウンも同じ）。§9.4: 冪等性の本文の比較で、`sku` も `null` と省略を同じ内容とみなし、既定値のある項目（`baseline_kw` の省略 = 0）の省略と既定値の明示（`0.0`）も同じ内容とみなす。§9.4: 判定順の 4 段目に、トップレベルの `fcr_response_kw` の型の不正と範囲外（±999999.9 の外）は 0 以下の値でも 4 段目で判定すること、`compound_breakdown` の値の型・範囲・桁はキーの種類を問わず 4 段目で判定することを追記。§8.2 / §9.5.3: VPP API から届く取り消しの形を整理し（クライアントの DELETE に伴うものは VPP API の受付時刻+1分を分単位に切り上げた時刻、上書き・実行時の再評価・POST 時の配信失敗に伴うものは VPP が決めた時刻を `start_time` に指定した時間帯指定の DELETE）、配信時点を分単位に切り上げた時刻は、配信時点が分の境界ちょうどの場合はその翌分とした。§9.5.3 / §11: 409 `schedule_not_deletable` の対象に、実行中で、残りが取り消しの時刻に満たないスケジュールを含むことを明記（条件は変えていない）。§9.6.3: `components.length ≥ 2` のサイトでは、FCR を含む `compound` の `delta_kw: 0.0` の指令もロックしない（consumer component への削減の配分がないため）。§7.4 / §8.1: 暫定スケジュール（`delta_kw: 0.0`）で約定量を省略すると、約定量は 0（FCR を含む `compound` は `fcr_response_kw`）とみなされ、EMS は指令型の商品の分の容量を維持しないことを追記。§1 / §7 / §12 / 付録 A: `delta_kw` が約定量ではなく指令値（TSO の指令に基づき、アグリゲーターが本 API で渡す値）であるのは需給調整市場の SKU（`s-frr` / `frr` / `rr` / `rr-fit` / `compound`）の場合であることを明確化（JEPX・DR の SKU では計画・指示そのものを登録する）。§3.1: 予測投函型 SKU の登録方法の説明を §10.2 に合わせた。§3.3: サイト分類表の完全自家消費型と工場+蓄電の需給調整の欄を「✓」にそろえ、逆潮流不可サイトの買い約定に基づく充電・受電の計画は `sku: null`（運用指令）で登録することを追記。§4.2 / §9.4: `dispatched_delta_kw` の「0」の表記を `0.0` に統一。§9.2: 将来枠のブロックの返却条件のフラグの置き場所（`site_capability`）を訂正。§9.6.1: consumer 単機サイトでは、アグリゲーターが TSO に提出する基準値計画と同じ値を `/baseline` に登録する、という記述に訂正。§10.1: `compound` の上書きの条件に、アグリゲーターが `s-frr` の分を含む指令値を渡す場合を追記。§10.5: 商品別の表の `s-frr` の hydro を「条件付きで hydro（§7.3）」に訂正。§10.6: `dr_active` の表に、約定時間内・指令量 0（暫定スケジュール `delta_kw: 0.0` の実行中）の行を追加。OpenAPI YAML: 瞬時電力履歴のサイトレベルの `delta_kw`、電力量履歴の `import_kwh` / `export_kwh`、`GET /baseline` の `registered_at` を required に追加。`CompoundBreakdown` に `s-frr` / `frr` / `rr` が互いに同符号である制約を追加し、`ControlActivePowerRequest` で廃止済みの `duration_minutes` / `component_id` と、`site_kw` と `delta_kw` の同時指定をスキーマでも拒否する（いずれも本文で 400 としている指定で、API の動作は変わらない）。<br>・**全量レビューによる追記・訂正（3）**: §9.4: 冪等性の表に、保存済みの成功（200）のレスポンスがあるキーの再送でも、再送の時点で当該 EMS が VPP に登録中なら 409 `managed_by_vpp` を返すことを追記（判定順の 2 段目が 3 段目より先のため。判定順は変えていない）。§9.1: `/auth/refresh` のエラー表に `error_type` を併記し、403（トークンは有効だが、契約・利用権限が停止中）と 498（トークンの期限切れ・無効化）の違いを明記。レスポンスの表に必須の列を追加（`expires_at` は任意。OpenAPI YAML と一致させた）。§9.2 / §9.7: `components.length ≥ 2` のサイトでは、サイトレベルの `soc` を返さず（キーを省略）、`components[]` の battery component 内に返すことを明記。§9.2: サイトレベルの `active_power` ブロックと、その `baseline_kw` / `fcr_active` は必ず返す。将来実装イメージのサンプルの `dispatched_delta_kvar` を定義に合わせて `null` に訂正。§9.3: `site_capability` の 6 項目、`site_constraints` の 4 項目、各 component の `fcr_capable` は必ず返す。§8.7 / §9.8: `components.length ≥ 2` のサイトでは、制度別の送電量（`fit_export_kwh` / `fip_export_kwh` / `non_subsidized_export_kwh`）と理由別の抑制量（`fit_curtailed_kwh` / `non_firm_curtailed_kwh` / `manual_curtailed_kwh`）を `components[]` 内 generator component に格納し、`imbalance_kwh` はサイトレベルと generator component の両方に返すことを明記。§10.5: 指令量を 0 とみなす時間帯の (a) を明確化（提供期間の開始から、その後の最初の指令の到達時刻まで。指令が一度も行われなければ提供期間の全体）。OpenAPI YAML: リクエストの時刻（`ControlActivePowerRequest`、`POST /baseline` の各要素、履歴 API のリクエスト、クエリパラメータ）に末尾 `Z` の `pattern` を追加（§5.1 の「全て UTC、末尾 `Z` 必須」）。レスポンスの `contracted_kw` に 0 以外の制約、`/baseline` の `baseline_kw`・`min_output_kw`・`max_dr_reduction_kw` / `min_dr_reduction_kw` に `maximum: 999999.9` を追加。`/specifications` の上記の項目と、`/status/details` のサイトレベルの `active_power`（`baseline_kw` / `fcr_active`）を required に追加 |
 
 ---
 
@@ -3881,18 +3916,18 @@ v1.x（蓄電所のみ対応）からの差分を以下に示す。v2.0 は破�
 
 > **v2.4 での変更**: リクエストの形式に非互換変更はなく、v2.3 で受け付けていたリクエストは、下の「新しく 400 とした指定」などの例外を除いて v2.4 でも受け付ける。ただし、レスポンスの値・型と、v2.3 で規定していなかった動作に、v2.3 と異なる点がある（[§12 v2.4](#v24-2026-12-04)）。あわせて、需給調整市場の SKU（`s-frr` / `frr` / `rr` / `rr-fit` / `compound`）の登録の流れを改めた（[§10.5](#105-二次三次調整力s-frr--frr--rr--rr-fit)）。
 >
-> - 値が変わる項目: `dr_delivered_kwh` は、計測欠損とサイトの `status: 9` の時間帯を集計から除く（欠損・停止を含む DR では、v2.3 より小さい値になる）。`dr_actual_reduction_kw` は式どおりの値で、負値になり得る。`/measurements/active_power` の `actual_frequency` は、周波数を計測していないサイトと、取得できなかった時刻では `null` を返す（型は `number|null`）。`dr_dispatched_count` は、v2.3 の実装より小さい値になり得る（上書きや分割で `schedule_id` が分かれた、切れ目なく続く DR を 1 回と数えるため）。
+> - 値が変わる項目: `dr_delivered_kwh` は、計測欠損とサイトの `status: 9` の時間帯を集計から除く（欠損・停止を含む DR では、v2.3 より小さい値になる）。`dr_actual_reduction_kw` は式どおりの値で、負値になり得る。`/measurements/active_power` の `actual_frequency` は、周波数を計測していないサイトと、取得できなかった時刻では `null` を返す（型は `number|null`）。`dr_dispatched_count` は、v2.3 の実装より小さい値になり得る（上書きや分割で `schedule_id` が分かれた、切れ目なく続く DR を 1 回と数えるため）。サイトの `status: 9` などの切れ目がある場合は、1 つの指令が 2 回以上になり、v2.3 の実装より大きい値になることもある。consumer 単機サイトへの FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`）では、`dr_active` を変えない（v2.3 は「`1` になる場合あり（実装依存）」としていた）。`dispatched_delta_kw` は、`status: 9` の間 `null` を返す。`/status` の `dr_active` の型は `integer|null`（consumer component を含まないサイトは `null`。v2.3 の表には記載がなかった）。瞬時電力履歴（`/measurements/active_power`）の `components[].current_kw` / `components[].delta_kw` は、その component だけ計測欠損の場合に `null` になり得る（サイトレベルの `delta_kw` は `number` で、`null` にならない。[§9.7](#97-瞬時電力履歴-measurementsactive_power)）。
 > - `dr_delivered_kwh` の評価の単位を定めた: UTC の 30 分コマごとに `max(0, ·)` を計算し、その合計を返す（期間全体で 1 回の `max(0, ·)` ではない。受電量が基準を上回ったコマは 0 で、ほかのコマの履行量を打ち消さない。同じコマの中の DR 指示の時間は、`schedule_id` が分かれていても合計して 1 回計算する）。実行時点（各 30 分スロットの開始時刻。DR の最初のスロットは DR の開始時刻）で `/baseline` が未登録のスロットは集計から除く（[§9.6.5](#965-dr-履行評価への接続)）。
-> - `dr_dispatched_count` / `dr_total_dispatched_minutes` の数え方を定めた: 回数は、切れ目なく続く DR 指示を、`schedule_id` が分かれていても 1 回と数える（間に DR 指示でない時間があれば別の回。サイトの `status: 9` の時間、consumer 単機サイトの FCR だけの指令の時間、`components.length ≥ 2` のサイトの `negawatt-spot` 以外の SKU の指令で consumer component の `dr_active` が 0 の時間も、切れ目になる。DR の途中でサイトが `status: 9` になって復帰した場合は 2 回）。時間は、DR 指示を実行した時間を秒で合計し、60 で割って小数点以下を切り捨てる。どちらも、サイトの `status: 9` で実行されなかった DR と、consumer 単機サイトへの FCR の指令を含めず、計測欠損の時間と `/baseline` が未登録の時間は、DR を実行していれば含める（[§9.6.5](#965-dr-履行評価への接続)）。
-> - `baseline_locked_after_dr` の対象: 実行した DR だけを対象とする。consumer 単機サイトへの DR 指示（FCR の指令を含む）、`components.length ≥ 2` のサイトの、実行した `negawatt-spot` の指令（配分先を問わない）、`components.length ≥ 2` のサイトで consumer component に削減を配分したほかの SKU の指令の、実行が開始済みのスロット（DR 履行量の対象より広い。[§9.6.3](#963-post-baseline--登録一括)）。`delta_kw: 0.0` の指令（FCR を含む `compound` を除く。応動量 0 の指令で、DR 指示ではない）と、サイトの `status: 9` などで実行されなかった指令のスロットは、ロックしない。v2.3 では consumer component に配分した DR だけが対象だったため、`components.length ≥ 2` のサイトの `negawatt-spot` の指令では、v2.3 で 200 だった `POST /baseline` が 422 になることがある。
+> - `dr_dispatched_count` / `dr_total_dispatched_minutes` の数え方を定めた: 回数は、切れ目なく続く DR 指示を、`schedule_id` が分かれていても 1 回と数える（間に DR 指示でない時間があれば別の回。サイトの `status: 9` の時間、consumer 単機サイトの FCR だけの指令の時間、`components.length ≥ 2` のサイトの `negawatt-spot` 以外の SKU の指令で consumer component の `dr_active` が 0 の時間、`components.length ≥ 2` のサイトの `negawatt-spot` で全 component が `skipped_incompatible` の時間も、切れ目になる。DR の途中でサイトが `status: 9` になって復帰した場合は 2 回）。時間は、DR 指示を実行した時間を秒で合計し、60 で割って小数点以下を切り捨てる。どちらも、サイトの `status: 9` で実行されなかった DR と、consumer 単機サイトへの FCR だけの指令（`sku: "fcr"`、FCR を含む `compound` の `delta_kw: 0.0`）を含めず、計測欠損の時間と `/baseline` が未登録の時間は、DR を実行していれば含める（[§9.6.5](#965-dr-履行評価への接続)）。
+> - `baseline_locked_after_dr` の対象: 実行した DR だけを対象とする。consumer 単機サイトへの DR 指示（FCR だけの指令を含む）、`components.length ≥ 2` のサイトの、実行した `negawatt-spot` の指令（配分先を問わない）、`components.length ≥ 2` のサイトで consumer component に削減を配分したほかの SKU の指令の、実行が開始済みのスロット（DR 履行量の対象より広い。[§9.6.3](#963-post-baseline--登録一括)）。`delta_kw: 0.0` の指令（FCR を含む `compound` を除く。応動量 0 の指令で、DR 指示ではない）と、サイトの `status: 9` などで実行されなかった指令のスロットは、ロックしない。`components.length ≥ 2` のサイトでは、FCR を含む `compound` の `delta_kw: 0.0` の指令もロックしない（consumer component への削減の配分がないため）。v2.3 では consumer component に配分した DR だけが対象だったため、`components.length ≥ 2` のサイトの `negawatt-spot` の指令では、v2.3 で 200 だった `POST /baseline` が 422 になることがある。
 > - 可用電力のサイト値の読み方: サイト全体の `import_power_available` / `export_power_available` は、component の可用電力の合計（`status: 9` の component は含めない）を、連系点の上限（`site_import_max_kw` / `site_export_max_kw`）で頭打ちにした値（単機サイトでも頭打ちにする）。component の値の合計や定格と一致するとは限らない。可用エネルギー（`import_energy_available` / `export_energy_available`）のサイト全体の値は、battery component の合計で、`status: 9` の component は含めない（v2.3 では、いずれも規定していなかった。[§9.2](#921-status-概要)）。
-> - `Idempotency-Key`: 保存するのは成功した 200 のレスポンスだけ。エラー（4xx / 5xx）だったリクエストを同じキーで再送すると、保存済みのレスポンスを返さず、あらためて判定する。空白だけのキーは指定できない（形式に合わない値は 400 `invalid_parameter`）。本文の比較は、JSON として解釈した値で行い、数値は値として比較する（`1500` と `1500.0` は同じ）。同じキーのリクエストを処理している間に届いた同じキーのリクエストは、409 `idempotency_conflict`（[§9.4 冪等性](#冪等性)）。
+> - `Idempotency-Key`: 保存するのは成功した 200 のレスポンスだけ。エラー（4xx / 5xx）だったリクエストを同じキーで再送すると、保存済みのレスポンスを返さず、あらためて判定する。空白だけのキーは指定できない（形式に合わない値は 400 `invalid_parameter`）。本文の比較は、JSON として解釈した値で行い、数値は値として比較する（`1500` と `1500.0` は同じ）。リクエストの表で「`null` は未指定と同じ扱い」としている項目（`sku` / `compound_breakdown` / `contracted_kw`）は、`null` と省略を同じ内容とみなす。既定値のある項目（`baseline_kw` の省略 = 0）の省略と、既定値の明示（`0.0`）も、同じ内容とみなす。同じキーのリクエストを処理している間に届いた同じキーのリクエストは、409 `idempotency_conflict`（[§9.4 冪等性](#冪等性)）。
 > - 判定順を定めた API: `POST /control/active_power`（[§9.4](#判定順)）に加えて、DELETE（[§9.5.3](#取り消しの判定順)）と `POST /baseline`（[§9.6.3](#登録の判定順)）。`POST /baseline` の `baselines[]` が空配列の場合は 400 `invalid_parameter`。`GET /serviceplan` の `start_time` の範囲は、30 分境界への切り捨ての後の値で判定する。
 > - 新しく 400 とした指定: 内訳の `s-frr` / `frr` / `rr` の値 0、内訳に `fcr_response_kw` キーがありトップレベルが未指定の指定、`fcr_capable: false` のサイトへの FCR を含む `compound`、`Idempotency-Key` の形式不正、`POST /baseline` の重複スロット・保管期間外のスロット・`ems_id` の不一致・`baselines[]` の空配列、`GET /baseline` の `start_time` ≥ `end_time`、`GET /serviceplan` の範囲外の `start_time`（下限の近くの値は、30 分境界への切り捨てで範囲外になることがある）、スケジュール一覧の `start_time_from` > `start_time_to`。このほか、consumer 単機サイトへの `site_kw` 指令で `/baseline` が未登録の場合は、422 `baseline_not_configured` を返す（[§12 v2.4](#v24-2026-12-04)）。
 > - 時間帯指定の DELETE の `end_time` は、現在時刻 + 90 日 + 24 時間 まで指定できる。
-> - `delta_kw` は約定量ではなく TSO の指令値。落札後の暫定スケジュールは `delta_kw: 0.0` で登録し、指令を受けるたびに指令値で上書きする。v2.3 の手順どおり暫定スケジュールを落札量で登録していると、指令を受ける前から落札量を出力する。
+> - 需給調整市場の SKU（`s-frr` / `frr` / `rr` / `rr-fit` / `compound`）では、`delta_kw` は約定量ではなく指令値（TSO の指令に基づき、アグリゲーターが本 API で渡す値）。落札後の暫定スケジュールは `delta_kw: 0.0` で登録し、指令を受けるたびに指令値で上書きする。v2.3 の手順どおり暫定スケジュールを落札量で登録していると、指令を受ける前から落札量を出力する。
 > - 約定量は、単独の SKU では `contracted_kw`、`compound` では `compound_breakdown` で渡せる（どちらも任意。上書きの POST では引き継がれないので、上書きのたびに指定する）。
-> - 二次調整力①（`s-frr`）は約定の時間帯を登録し、`delta_kw` は通常 0.0 とする（LFC 信号への追従は本 API の範囲外）。
+> - 二次調整力①（`s-frr`）は約定の時間帯を登録する。`delta_kw` は、LFC 信号を設備が専用線で一般送配電事業者から直接受ける構成では通常 0.0 のままで、アグリゲーターが二次調整力①の指令値を渡す場合はその値を指定する（どちらになるかは、属地エリアの一般送配電事業者との協議で決まる指令方法による。LFC 信号への追従は本 API の範囲外。[§7](#7-市場応札-sku-一覧) の注記）。
 > - `compound` で `fcr_response_kw` が `|delta_kw|` を超える指定を受け付ける。`compound_breakdown_value_exceeds_total` は返さない。
 
 #### 互換対応（追加フィールドあり、無視可）
@@ -3916,7 +3951,7 @@ v1.x（蓄電所のみ対応）からの差分を以下に示す。v2.0 は破�
 6. **generator の発電抑制指令**: `baseline_kw` に計画発電量を負値で指定し、`delta_kw` に正値の抑制量を指定（v1.x の `generation_limit_kw` は v2 で廃止）
 7. **FIT 電源の制限**: FIT 単独 PV は `site_capability.marketable` が空配列のため全市場 SKU で応札不可。`sku: null` の運用指令も 400 `not_supported`（待機指令は受け付ける。[§9.4](#94-有効電力制御-controlactive_power)）
 8. 不安定なネットワーク環境では `Idempotency-Key` ヘッダー付与を推奨
-9. 計測値の鮮度確認には `measure_timestamp` と現在時刻の差分を計算（典型的には 30 秒超を計測欠損とみなす）
+9. 計測値の鮮度確認には `measure_timestamp` と現在時刻の差分を計算（典型的には 30 秒以上の遅延を計測欠損とみなす。DR 履行量の集計の計測欠損とは別。[§9.6.5](#965-dr-履行評価への接続)）
 10. 複数 component サイトでは、指令はサイトレベル制御（`delta_kw` / `site_kw` / `fcr_response_kw`）で行い、各 component への配分は EMS に任せる（`component_id` 指定の指令は v2.3 で廃止）
 11. `/control/active_power` レスポンスの `affected_schedules` を確認してスケジュール重複解決後の状態を把握
 

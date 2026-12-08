@@ -5,7 +5,9 @@
 
 > 本書は [VPP API 説明書](vpp-api-v1.md) のリクエスト／レスポンスのサンプル集です。
 > フィールドの定義・制約・バリデーションは本編の該当節を参照してください。
+> 本書の「説明書 §x」は、[VPP API 説明書](vpp-api-v1.md)（`vpp-api-v1.md`）の節を指します。
 > サンプルの時刻はすべて UTC です（JST = UTC+9）。
+> レスポンス例では、その例に関係しない `null` のフィールドは省略しています。
 > 本サンプル集の `ems_id` は例示用です。[EMS OpenAPI v2 サンプル集](ems-openapi-v2-samples.md) にも同じ ID が出てきますが、本サンプル集のメンバーとは別のサイトを表します。
 
 ---
@@ -120,8 +122,8 @@
   "status": 0,                          // 0: in service, 9: out of service
   "fcr_active": 0,                      // 配下に FCR 自立運転中の EMS が 1 台以上存在すれば 1
   "dr_active": null,                    // in_service のメンバーに consumer を含むメンバーがないため null（需要家B は停止中）
-  "import_energy_available": 2990.0,    // [kWh] battery かつ稼働中のメンバーのみ合算
-  "export_energy_available": 10898.0,   // [kWh] battery かつ稼働中のメンバーのみ合算
+  "import_energy_available": 2990.0,    // [kWh] 稼働中の battery メンバーと、battery component を含む multi_component メンバーのみ合算
+  "export_energy_available": 10898.0,   // [kWh] 稼働中の battery メンバーと、battery component を含む multi_component メンバーのみ合算
   "import_power_available": 75.0,       // [kW] 稼働中のメンバーのみ合算
   "export_power_available": 90.0,       // [kW] 稼働中のメンバーのみ合算
   "current_kw": -48.3,                  // [kW] VPP 全体の現在電力（稼働中のメンバーのみ合算）
@@ -202,8 +204,8 @@
     "fcr_response_kw": null             // [kW] VPP 全体の FCR 応動可能量（いずれかのメンバーで FCR を含む指令の実行中に非 null）
   },
   "capacity": {
-    "import_energy_available": 2990.0,  // [kWh] battery かつ稼働中のメンバーのみ合算
-    "export_energy_available": 10898.0, // [kWh] battery かつ稼働中のメンバーのみ合算
+    "import_energy_available": 2990.0,  // [kWh] 稼働中の battery メンバーと、battery component を含む multi_component メンバーのみ合算
+    "export_energy_available": 10898.0, // [kWh] 稼働中の battery メンバーと、battery component を含む multi_component メンバーのみ合算
     "import_power_available": 75.0,     // [kW] 稼働中のメンバーのみ合算
     "export_power_available": 90.0      // [kW] 稼働中のメンバーのみ合算
   },
@@ -305,7 +307,7 @@
 
 ## B.3 `/control/active_power`
 
-> 有効電力指令はすべて `type: "schedule"` 形式です（`type: "immediate"` は v1.5 で廃止、[説明書 §6](vpp-api-v1.md#6-有効電力制御-controlactive_power) 参照）。レスポンス例と B.4 の一覧の例では、その例に関係しない `null` の `contracted_kw` / `compound_breakdown` を省略しています。
+> 有効電力指令はすべて `type: "schedule"` 形式です（`type: "immediate"` は v1.5 で廃止、[説明書 §6](vpp-api-v1.md#6-有効電力制御-controlactive_power) 参照）。レスポンス例と B.4 の一覧の例では、その例に関係しない `null` のフィールド（`contracted_kw` / `compound_breakdown` / `fcr_response_kw` / `skip_reason` / `cancel_status` など）は省略しています。
 
 **成功時（スケジュール登録）**:
 
@@ -350,7 +352,7 @@
 }
 ```
 
-> `dispatch_status: pending` のメンバーへの `delta_kw` および `uncovered_kw` は登録時点の計算値（予定値）。`start_time` の時点で必ず配分を計算し直し、実行中はメンバーの `status` の変化または削除があったときだけ計算し直す（`allocation_weight` は指令時点の値を使用。削除したメンバーへの配分も、実行時に残りのメンバーへ再按分する。[説明書 §6.12](vpp-api-v1.md#612-実行時の再評価)）。§7.1 の一覧では、`uncovered_kw` と `dispatch_status` は実行時の結果に更新され、`members[].delta_kw` は POST 時点の値のまま。連系点目標電力（概念値）は `baseline_kw + delta_kw` でクライアント側が派生算出する。
+> `dispatch_status: pending` のメンバーへの `delta_kw` および `uncovered_kw` は登録時点の計算値（予定値）。`start_time` の時点で必ず配分を計算し直し、実行中はメンバーの `status` の変化または削除があったときだけ計算し直す（`allocation_weight` は指令時点の値を使用。削除したメンバーへの配分も、実行時に残りのメンバーへ再按分する。[説明書 §6.12](vpp-api-v1.md#612-実行時の再評価)）。[説明書 §7.1](vpp-api-v1.md#71-get-controlactive_powerschedules一覧取得) の一覧では、`uncovered_kw` と `dispatch_status` は実行時の結果に更新され、`members[].delta_kw` は POST 時点の値のまま。連系点目標電力（概念値）は `baseline_kw + delta_kw` でクライアント側が派生算出する。
 
 **成功時（FCR スケジュール登録）**:
 
@@ -403,7 +405,7 @@
 
 ### B.3.1 待機指令（実行中の指令を待機に切り替える）
 
-14:00〜16:00 に実行中の `vsch_001`（上記「成功時（スケジュール登録）」）を、14:40:30 に POST して 14:42 以降を待機に切り替える場合（[説明書 §6 待機指令の配信](vpp-api-v1.md#65-待機指令の配信)）。指令をなくして自律運転に戻す場合は、待機指令ではなく DELETE で取り消す（[B.4.2](#b42-controlactive_powerschedules削除)）。
+14:00〜16:00 に実行中の `vsch_001`（上記「成功時（スケジュール登録）」）を、14:40:30 に POST して 14:42 以降を待機に切り替える場合（[説明書 §6.5 待機指令の配信](vpp-api-v1.md#65-待機指令の配信)）。指令をなくして自律運転に戻す場合は、待機指令ではなく DELETE で取り消す（[B.4.2](#b42-controlactive_powerschedules削除)）。
 
 リクエスト:
 
@@ -469,13 +471,13 @@
 }
 ```
 
-> 実行中の `vsch_001` は 14:42 までの部分（14:00〜14:42、既存 ID）を残して分割され、14:42〜16:00 は待機指令 `vsch_002` に置き換わる。待機指令は停止中の需要家Bを含む全メンバーへ配信され（[説明書 §6 待機指令の配信](vpp-api-v1.md#65-待機指令の配信)）、各メンバーの物理 EMS 上の個別スケジュールも、同じ時間帯が待機指令で上書きされる。
+> 実行中の `vsch_001` は 14:42 までの部分（14:00〜14:42、既存 ID）を残して分割され、14:42〜16:00 は待機指令 `vsch_002` に置き換わる。待機指令は停止中の需要家Bを含む全メンバーへ配信され（[説明書 §6.5 待機指令の配信](vpp-api-v1.md#65-待機指令の配信)）、各メンバーの物理 EMS 上の個別スケジュールも、同じ時間帯が待機指令で上書きされる。
 
-> この例では、待機中も各メンバーのベースラインを維持するため、元の指令と同じ `member_baselines` を指定している（需要家B は consumer 単機メンバーのため、物理 EMS では `/baseline` の登録値が使われる。待機指令の開始時刻 14:42 を含む 14:30 スロットの登録値も 25.0 の想定）。待機指令では `member_baselines` を省略できるが、省略したメンバーへは `baseline_kw` なしで配信され（物理 EMS 上は 0。consumer 単機メンバーは `/baseline` の登録値）、レスポンスの `members[].baseline_kw` は `null` になる（[説明書 §6 待機指令の配信](vpp-api-v1.md#65-待機指令の配信)）。上書き後の一覧は [B.4.3](#b43-待機指令による上書き後の一覧) を参照。
+> この例では、待機中も各メンバーのベースラインを維持するため、元の指令と同じ `member_baselines` を指定している（需要家B は consumer 単機メンバーのため、物理 EMS では `/baseline` の登録値が使われる。待機指令の開始時刻 14:42 を含む 14:30 スロットの登録値も 25.0 の想定）。待機指令では `member_baselines` を省略できるが、省略したメンバーへは `baseline_kw` なしで配信され（物理 EMS 上は 0。consumer 単機メンバーは `/baseline` の登録値）、レスポンスの `members[].baseline_kw` は `null` になる（[説明書 §6.5 待機指令の配信](vpp-api-v1.md#65-待機指令の配信)）。上書き後の一覧は [B.4.3](#b43-待機指令による上書き後の一覧) を参照。
 
 ### B.3.2 三次調整力①の指令（`contracted_kw` の按分）
 
-VPP が三次調整力①を 49 kW 落札した例（提供期間は 2026-04-05 の 12:00〜15:00。[説明書 §11](vpp-api-v1.md#b-2-二次三次調整力s-frr--frr--rr--rr-fit)）。落札後に暫定スケジュール `vsch_010`（`delta_kw: 0.0`、`contracted_kw: -49.0`）を登録済みで、TSO から到達時刻 12:15・指令値 30 kW の指令を受けて上書きする（需要家B は引き続き停止中の想定）。
+VPP が三次調整力①を 49 kW 落札した例（提供期間は 2026-04-05 の 12:00〜15:00。[説明書 §11 B-2](vpp-api-v1.md#b-2-二次三次調整力s-frr--frr--rr--rr-fit)）。落札後に暫定スケジュール `vsch_010`（`delta_kw: 0.0`、`contracted_kw: -49.0`）を登録済みで、TSO から到達時刻 12:15・指令値 30 kW の指令を受けて上書きする（需要家B は引き続き停止中の想定）。
 
 リクエスト（11:56 に送信）:
 
@@ -546,7 +548,7 @@ VPP が三次調整力①を 49 kW 落札した例（提供期間は 2026-04-05 
 }
 ```
 
-> `contracted_kw: -49.0` は、`delta_kw` の分配対象の蓄電所A・蓄電所C（weight 100/100）へ按分され、各 −24.5（[説明書 §6](vpp-api-v1.md#6-有効電力制御-controlactive_power) の「`contracted_kw` の按分」）。停止中の需要家B は `null`。各物理 EMS は、指令値（−15.0）どおりに運転し、約定量 24.5 kW 分の容量を維持する。上書きの POST は `contracted_kw` を引き継がないので、上書きのたびに指定する。
+> `contracted_kw: -49.0` は、`delta_kw` の分配対象の蓄電所A・蓄電所C（weight 100/100）へ按分され、各 −24.5（[説明書 §6.10.1 `contracted_kw` の按分](vpp-api-v1.md#6101-contracted_kw-の按分)）。停止中の需要家B は `null`。各物理 EMS は、指令値（−15.0）どおりに運転し、約定量 24.5 kW 分の容量を維持する。上書きの POST は `contracted_kw` を引き継がないので、上書きのたびに指定する。
 
 ### B.3.3 複合商品の指令（`compound_breakdown` の按分）
 
@@ -626,7 +628,7 @@ VPP が複合商品（一次調整力 20 kW、三次調整力① 40 kW）を落�
 }
 ```
 
-> `delta_kw` と `fcr_response_kw` は、`fcr_capable: true` の蓄電所A・蓄電所C へ按分される（各 −15.0 と 10.0）。内訳の `rr`（−40.0）は weight で按分して各 −20.0、`fcr_response_kw` キーは按分せず、各メンバーの `fcr_response_kw` の配分値（10.0）と同じ値になる（[説明書 §6](vpp-api-v1.md#6-有効電力制御-controlactive_power) の「`compound_breakdown` の按分」）。トップレベルの `compound_breakdown` はリクエストの指定値のまま。
+> `delta_kw` と `fcr_response_kw` は、`fcr_capable: true` の蓄電所A・蓄電所C へ按分される（各 −15.0 と 10.0）。内訳の `rr`（−40.0）は weight で按分して各 −20.0、`fcr_response_kw` キーは按分せず、各メンバーの `fcr_response_kw` の配分値（10.0）と同じ値になる（[説明書 §6.10.2 `compound_breakdown` の按分](vpp-api-v1.md#6102-compound_breakdown-の按分)）。トップレベルの `compound_breakdown` はリクエストの指定値のまま。
 
 ## B.4 有効電力スケジュール管理
 
@@ -737,7 +739,7 @@ Authorization: Bearer {access_token}
 }
 ```
 
-> 取り消しの時刻は、受付時刻（14:40:30）+1分を分単位に切り上げた 14:42。`vsch_001` は 14:42 までの部分（既存 ID）が残り、14:42 以降は取り消される。蓄電所A・蓄電所C の物理 EMS 上の個別スケジュールも 14:42 で打ち切られ、14:42 以降は指令のない状態（自律運転）に移行する。取り消し後の一覧（§7.1）では、`vsch_001` は `"end_time": "2026-04-04T14:42:00Z"`、`"cancelled_at": "2026-04-04T14:40:30Z"` となる。
+> 取り消しの時刻は、受付時刻（14:40:30）+1分を分単位に切り上げた 14:42。`vsch_001` は 14:42 までの部分（既存 ID）が残り、14:42 以降は取り消される。蓄電所A・蓄電所C の物理 EMS 上の個別スケジュールも 14:42 で打ち切られ、14:42 以降は指令のない状態（自律運転）に移行する。取り消し後の一覧（[説明書 §7.1](vpp-api-v1.md#71-get-controlactive_powerschedules一覧取得)）では、`vsch_001` は `"end_time": "2026-04-04T14:42:00Z"`、`"cancelled_at": "2026-04-04T14:40:30Z"` となる。
 
 **時間帯指定の取り消し**:
 
@@ -835,7 +837,7 @@ Authorization: Bearer {access_token}
 }
 ```
 
-> `vsch_001` は 14:42 までの部分だけが残り、14:42〜16:00 は待機指令 `vsch_002` になる。待機指令は停止中の需要家Bにも配信され、実行時刻に停止中のままでも `dispatch_status` は `dispatched` となる（[説明書 §6 待機指令の配信](vpp-api-v1.md#65-待機指令の配信)）。
+> `vsch_001` は 14:42 までの部分だけが残り、14:42〜16:00 は待機指令 `vsch_002` になる。待機指令は停止中の需要家Bにも配信され、実行時刻に停止中のままでも `dispatch_status` は `dispatched` となる（[説明書 §6.5 待機指令の配信](vpp-api-v1.md#65-待機指令の配信)）。
 
 ## B.5 `/measurements/active_power`
 
@@ -917,7 +919,7 @@ Authorization: Bearer {access_token}
 
 > **`data[]` 要素の top-level 集計値**: 各時刻における配下 `in_service` メンバーの `members[].current_kw` / `baseline_kw` / `delta_kw` / `dispatched_delta_kw` / `fcr_response_kw` の合算（`null` は除外）。`active_sku` は VPP レベルで応動中の SKU（`in_service` メンバーのうち `active_sku` が `null` のメンバーを除いて判定し、値がすべて同じならその値、異なれば `"mixed"`、全メンバー `null` なら `null`）。
 >
-> **`actual_frequency` は VPP top-level に含まれない**: 系統周波数は合算が意味を成さないため、メンバー側（`members[].actual_frequency`）のみで返却する。同一系統上のメンバーは同じ値を観測するため、クライアントは `null` でない任意のメンバーの値を参照すればよい（周波数を計測していないメンバー・取得できなかった時刻では `null`）。物理 EMS API `/measurements/active_power` の `data[]` 要素と**同じフィールド構成** + `members[]` の追加（および `actual_frequency` のメンバー側のみ）が差分。
+> **`actual_frequency` は VPP top-level に含まれない**: 系統周波数は合算が意味を成さないため、メンバー側（`members[].actual_frequency`）のみで返却する。同一系統上のメンバーは同じ値を観測するため、クライアントは `null` でない任意のメンバーの値を参照すればよい（周波数を計測していないメンバー・取得できなかった時刻では `null`）。VPP の top-level は kW 系の集計値と `active_sku` だけで、種別固有の項目（`soc`、`dr_active` など）と `actual_frequency` はメンバー側のみ。
 
 > **`current_kw` / `delta_kw` / `baseline_kw` の関係**: `current_kw` は連系点での実測絶対電力（受電+/送電-）、`baseline_kw` は基準電力、`delta_kw` は両者の差分（実測の連系点Δ電力 = `current_kw - baseline_kw`、FCR 応動中も値を返す）。物理 EMS API [§4.2](ems-openapi-v2.md#42-電力フィールドの関係式) と同義。
 
